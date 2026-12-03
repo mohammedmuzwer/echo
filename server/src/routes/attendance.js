@@ -53,6 +53,45 @@ function shownStatus(row) {
   return row.status;
 }
 
+// A late start: in past the grace minutes and not excused (a morning permission or a lead's
+// excuse clears it) — one that costs late points, or one so late the half day (or the day) was
+// missed, after the office closed too. Home's late notice counts these (the user's ask, 3 Dec 2026).
+const lateStart = (r, att) => !!r?.checkInAt && !r.excused
+  && (penaltyOf(r, att) > 0 || ["half_absent", "absent"].includes(r.status));
+// How many minutes late a late start was: as saved, from the opening; a start after the office
+// closed is saved as 0 (the day was missed), so count it from the opening, at most the office day.
+function lateMinsOf(r, cal) {
+  const saved = Number(r.lateMinutes) || 0;
+  if (saved > 0) return saved;
+  const open = openingFor(cal, r.date), close = closingFor(cal, r.date);
+  if (!open || !r.checkInAt) return 0;
+  const raw = Math.max(0, Math.floor((new Date(r.checkInAt).getTime() - istAt(r.date, open).getTime()) / 60_000));
+  return close ? Math.min(raw, Math.max(0, minutesOf(close) - minutesOf(open))) : raw;
+}
+// Your late starts this week (Monday to today, India time) and this month (the 1st to today):
+// whether today was one (when you came in, how many minutes late), on which days this week, and
+// the minutes in all. Home shows a moving notice all day after a late start; a day started on time
+// shows none.
+async function lateWeekOf(editorId, ymd, att, cal) {
+  const sinceMonday = (weekdayOf(ymd) + 6) % 7;
+  const { rows } = await pool.query(
+    `select ${await rowCols()} from attendance where editor_id = $1
+        and date between least($2::date - $3::int, date_trunc('month', $2::date)::date) and $2::date order by date`,
+    [editorId, ymd, sinceMonday],
+  );
+  const monday = new Date(Date.parse(`${ymd}T00:00:00Z`) - sinceMonday * 86_400_000).toISOString().slice(0, 10);
+  const monthFirst = `${ymd.slice(0, 7)}-01`;
+  const late = rows.filter((r) => lateStart(r, att)).map((r) => ({ date: r.date, checkInAt: r.checkInAt, mins: lateMinsOf(r, cal) }));
+  const week = late.filter((r) => r.date >= monday), month = late.filter((r) => r.date >= monthFirst);
+  const sum = (list) => list.reduce((s, r) => s + r.mins, 0);
+  const today = late.find((r) => r.date === ymd) ?? null;
+  return {
+    today: !!today, checkInAt: today?.checkInAt ?? null, lateMinutes: today?.mins ?? 0,
+    days: week.map((r) => r.date), weekMinutes: sum(week),
+    monthDays: month.length, monthMinutes: sum(month),
+  };
+}
+
 // GET /attendance/today — the caller's own day (for the Start day card) and,
 // for team leads and managers, their people (the Team today widget).
 attendanceRouter.get("/attendance/today", async (req, res, next) => {
@@ -130,6 +169,8 @@ attendanceRouter.get("/attendance/today", async (req, res, next) => {
       settings: att, role: caller.role, scope: caller.scope,
       // lateNoteNeeded: started late and hasn't said why yet (the Start day dialog asks)
       checksIn, me: me ? { ...withAfterHours(me, cal), lateNoteNeeded: await needsLateNote(me) } : null,
+      // your late starts this week, for Home's late notice (only once you've started late today)
+      lateWeek: me && lateStart(me, att) ? await lateWeekOf(caller.editorId, today.ymd, att, cal) : null,
       team: team && team.map((t) => ({ ...t, row: withAfterHours(t.row, cal) })),
       permissions: permReady ? { perMonth: att.permissionsPerMonth, mine: myPerms, left: Math.max(0, att.permissionsPerMonth - myPerms.length) } : null,
       leave: leaveOn ? {

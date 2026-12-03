@@ -5,6 +5,16 @@ export type Release = { version: string; date: string; notes: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: "1.2",
+    date: "2026-12-04",
+    notes: [
+      "Floater goals by pod: Set goals splits a floater's goals pod by pod, and each pod's page shows where its floaters help",
+      "A floater's work counts for the pod whose brand it's on, in My goals, the task board and the pod review chain",
+      "Task board: the brand lists are grouped by pod",
+      "Home: after a late start, a moving note greets you and shows the minutes late today, this week and this month (not on a permission day)",
+    ],
+  },
+  {
     version: "1.1",
     date: "2026-12-03",
     notes: [

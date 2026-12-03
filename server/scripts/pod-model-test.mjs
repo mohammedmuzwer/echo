@@ -73,6 +73,13 @@ check("a pod may hold any number of channels (no one-per-person limit since 30 N
   const r = validate({ struct: prune(s), people, channels: ch });
   assert.ok(!r.errors.some((x) => x.ref === "p1" && /channels/.test(x.msg)), r.errors.map((x) => x.msg).join(" | "));
 });
+check("a floater pod holds no channels: one put in it goes back to no pod (3 Dec 2026)", () => {
+  const s = base();
+  s.channels["c:b2"].podId = "pf";
+  const p = prune(s);
+  assert.equal(p.channels["c:b2"].podId, null);
+  assert.equal(p.channels["c:b1"].podId, "p1"); // the others stay where they are
+});
 check("a floater may own and work on a channel in another pod", () => {
   const s = prune(base());
   assert.equal(belongs(s, "p2", "m5"), true);

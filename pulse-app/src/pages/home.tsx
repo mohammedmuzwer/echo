@@ -19,6 +19,7 @@ import { useMyGoal, useStartFlow, type MyDayData } from "@/pages/my-day-layouts"
 import { HomeWidgets, useHomeLayout, type HomeCtx } from "@/pages/home-widgets";
 import { StartDaySection } from "@/components/start-day";
 import { useAttendanceToday } from "@/lib/use-attendance";
+import { LateNotice } from "@/components/late-notice";
 import { homeRoleOf, seesTeamAttendance, type HomeRole } from "@/lib/home-role";
 import type { WidgetKey } from "@/lib/home-widgets";
 import { useOrg } from "@/lib/use-org";
@@ -517,6 +518,8 @@ export function HomePage() {
 
   return (
     <section className="screen myday">
+      {/* after a late start today: a moving notice, all day, greeting you by name, with the minutes late today, this week and this month */}
+      <LateNotice att={att} name={firstName} hello={greeting(now)} />
       {/* Hero banner — a shared intro→loop video + text overlay, identical for
           every role. Full size, or a compact strip (remembered per browser). The
           video is decorative; a gradient shows through until the assets are

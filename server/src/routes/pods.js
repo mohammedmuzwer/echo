@@ -10,6 +10,7 @@ import { logActivity } from "../activity.js";
 import { capHours, effectiveCapacity, plannedByEditor } from "./goals.js";
 import { pushToOrg, pushToUser } from "./chat.js";
 import { KINDS, POD_MAX_PEOPLE, WORK_KINDS, emptyStructure, podMaxOf, prune, sortedPods, validate } from "../pod-model.js";
+import { podShares } from "../floater-goals.js";
 
 // Pods (Team Metrix's Structure, in Echo): how the team is organised, one
 // structure per month (the month picker picks the structure, so November's pods
@@ -124,6 +125,25 @@ async function payload(req, month) {
       ).then((r) => Object.fromEntries(r.rows.map((x) => [x.id, { emoji: x.emoji, cover: x.cover, pic: x.pic }])))
       : {},
   ]);
+  // the floaters helping each pod this month (Set goals, ../floater-goals.js): podId → [{ editorId,
+  // types: [{ contentFormatId, name, jobs, done }] }], for the pod's "Floater help" card
+  const floaterHelp = {};
+  const shares = await podShares(req.orgId, first(month));
+  const typeIds = [...new Set(Object.values(shares).flatMap((t) => Object.keys(t)))];
+  if (typeIds.length) {
+    const names = new Map((await pool.query("select id, name, sort_order from task_content_format where org_id = $1 and id = any($2::uuid[]) order by sort_order, name", [req.orgId, typeIds])).rows.map((r, i) => [r.id, { name: r.name, i }]));
+    for (const [editorId, types] of Object.entries(shares)) {
+      for (const [cf, pods] of Object.entries(types)) {
+        for (const p of pods) {
+          const list = (floaterHelp[p.podId] ??= []);
+          let one = list.find((x) => x.editorId === editorId);
+          if (!one) list.push((one = { editorId, types: [] }));
+          one.types.push({ contentFormatId: cf, name: names.get(cf)?.name ?? "", order: names.get(cf)?.i ?? 0, jobs: p.jobs, done: p.done });
+        }
+      }
+    }
+    for (const list of Object.values(floaterHelp)) for (const x of list) x.types.sort((a, b) => a.order - b.order);
+  }
   // the most people a pod may have (Settings › Workspace › People in a pod; 2 till it's set)
   const maxPeople = (await hasColumn("org", "settings"))
     ? podMaxOf((await pool.query("select settings from org where id = $1", [req.orgId])).rows[0]?.settings)
@@ -131,7 +151,7 @@ async function payload(req, month) {
   return {
     ready: true, month, months: months.rows.map((r) => r.m), canEdit: !!canEdit, version: versionOf(structure),
     chats, looks, meEditorId: meRow.rows[0]?.editor_id ?? null,
-    structure, people, channels, maxPeople,
+    structure, people, channels, maxPeople, floaterHelp,
     // an Ads team says so in the checks (Longer Life the channel, Longer Life the Ads team)
     checks: validate({ struct: structure, people, channels: channels.map((c) => (c.kind === "ads" ? { ...c, name: `${c.name} (ad brand)` } : c)), maxPeople }),
     prev: { month: prevMonthOf(month), pods: prev.rows[0].n },

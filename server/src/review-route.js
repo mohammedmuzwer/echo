@@ -104,7 +104,7 @@ export async function reviewPeople(orgId) {
 export async function reviewContext(orgId) {
   const podsOn = await hasColumn("pod_member", "roles");
   const ist = new Date(Date.now() + 330 * 60_000), month = `${ist.toISOString().slice(0, 7)}-01`;
-  const [people, ranks, grants, types, settings, members, leadsOf] = await Promise.all([
+  const [people, ranks, grants, types, settings, members, leadsOf, places, floaters] = await Promise.all([
     reviewPeople(orgId), editorRanks(orgId),
     pool.query("select user_id, scope from user_permission_grant where org_id = $1 and permission_key = 'review_tasks' and revoked_at is null", [orgId]),
     pool.query("select id, (to_jsonb(cf)->>'parent_id')::uuid as parent_id, cf.category from task_content_format cf where org_id = $1", [orgId]),
@@ -117,6 +117,18 @@ export async function reviewContext(orgId) {
     ) : { rows: [] },
     // who each person reports to (Team › Roster)
     (await hasColumn("editor", "lead_editor_id")) ? pool.query("select id, lead_editor_id from editor where org_id = $1 and lead_editor_id is not null", [orgId]) : { rows: [] },
+    // each pod's channels and ad brands, and which pods are floater pods: a floater's work
+    // goes to the pod whose channel it's on (the user's rule, 3 Dec 2026)
+    podsOn ? pool.query(
+      `select pc.channel_id, pc.ad_team_id, pc.pod_id, pc.month::text as month, (p.kind = 'floater') as floater
+         from pod_channel pc join pod p on p.id = pc.pod_id
+        where pc.org_id = $1 and pc.month in ($2::date, ($2::date - interval '1 month')::date)`,
+      [orgId, month],
+    ) : { rows: [] },
+    podsOn ? pool.query(
+      "select id from pod where org_id = $1 and kind = 'floater' and month in ($2::date, ($2::date - interval '1 month')::date)",
+      [orgId, month],
+    ) : { rows: [] },
   ]);
   const typeReviewers = new Map();
   for (const g of grants.rows) {
@@ -135,9 +147,17 @@ export async function reviewContext(orgId) {
   const podLeads = new Map();
   for (const m of podRows) if ((m.roles ?? []).includes("lead")) podLeads.set(m.pod_id, [...(podLeads.get(m.pod_id) ?? []), m.editor_id]);
   const leadOf = new Map(leadsOf.rows.map((r) => [r.id, r.lead_editor_id]));
+  // which pod holds each channel and ad brand, the same month as podOf (a floater pod holds none)
+  const podMonth = podRows[0]?.month ?? null;
+  const placePod = new Map();
+  for (const r of places.rows) {
+    if (r.month !== podMonth || r.floater) continue;
+    placePod.set(r.channel_id ? `c:${r.channel_id}` : `a:${r.ad_team_id}`, r.pod_id);
+  }
   return {
     people, ranks, typeReviewers, parentOf, rules: normalizeReview(settings.raw?.review),
     podReview: normalizePodReview(settings.raw?.podReview), categoryOf, podOf, podLeads, leadOf,
+    placePod, floaterPods: new Set(floaters.rows.map((r) => r.id)),
   };
 }
 
@@ -149,8 +169,14 @@ export function chainStages(task, ctx) {
   const f = task.content_format_id ?? null;
   const kind = f ? ctx.categoryOf.get(f) ?? ctx.categoryOf.get(ctx.parentOf.get(f)) : null;
   if (kind !== "social" && kind !== "ad") return null;
-  const podId = ctx.podOf.get(task.editor_id);
+  let podId = ctx.podOf.get(task.editor_id);
   if (!podId) return null;
+  // a floater's work: the pod whose channel or ad brand it's on reviews it first (the user's
+  // rule, 3 Dec 2026); on none of the pods' channels, there's no Pod lead step
+  if (ctx.floaterPods?.has(podId)) {
+    const place = task.ad_team_id ? `a:${task.ad_team_id}` : task.channel_id ? `c:${task.channel_id}` : null;
+    podId = (place && ctx.placePod?.get(place)) ?? podId;
+  }
   const ownerRank = ctx.ranks.get(task.editor_id) ?? 3;
   if (ownerRank <= 1) return null;
   const others = ctx.people.filter((p) => !(p.editorId && p.editorId === task.editor_id));
@@ -335,7 +361,8 @@ export async function syncReviewCopies(orgId) {
     const hours = [leadHours, asstHours, managerHours, pr.on ? pr.passHours : null].filter((h) => h != null);
     if (!hours.length) return;
     const { rows } = await pool.query(
-      `select t.id, t.title, t.editor_id, t.assigned_by, t.content_format_id, t.review_started_at, t.channel_id, e.name as editor_name,
+      `select t.id, t.title, t.editor_id, t.assigned_by, t.content_format_id, t.review_started_at, t.channel_id,
+              (to_jsonb(t)->>'ad_team_id')::uuid as ad_team_id, e.name as editor_name,
               to_jsonb(t)->>'review_stage' as review_stage,
               coalesce((select array_agg(coalesce(a.meta->>'step', 'managers')) from activity a
                          where a.entity_id = t.id and a.verb = 'review_copied' and a.created_at >= t.review_started_at), '{}') as sent

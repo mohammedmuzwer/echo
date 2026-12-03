@@ -42,6 +42,25 @@ import { FinishedWorkDialog } from "@/pages/finished-work";
 import { useTaskDelete } from "@/lib/task-delete";
 import { TacDueCard } from "@/pages/goals-tactical";
 
+// A floater's picked type is for certain pods (Set goals): their channels or ad brands come first in
+// the Brand list, under each pod's name and what it still needs, then the rest
+function byPods<T extends { id: string }>(
+  pods: { podId: string; name: string; left: number; channelIds: string[]; adTeamIds: string[] }[],
+  items: T[], key: "channelIds" | "adTeamIds", opt: (x: T) => ReactNode,
+): ReactNode {
+  const mine = pods.filter((p) => items.some((x) => p[key].includes(x.id)));
+  if (!mine.length) return items.map(opt);
+  const inPods = new Set(mine.flatMap((p) => p[key]));
+  return (
+    <>
+      {mine.map((p) => (
+        <optgroup key={p.podId} label={`${p.name} · ${p.left > 0 ? `${p.left} to go` : "done"}`}>{items.filter((x) => p[key].includes(x.id)).map(opt)}</optgroup>
+      ))}
+      {items.some((x) => !inPods.has(x.id)) && <optgroup label="Other brands">{items.filter((x) => !inPods.has(x.id)).map(opt)}</optgroup>}
+    </>
+  );
+}
+
 function relTime(iso: string) {
   const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (mins < 1) return "just now";
@@ -2578,8 +2597,12 @@ export function TaskPanel({ mode, task, canWrite, editors, channels: yourBrands,
   } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   // Their goal, type by type (GET /goals/preview's goalTypes), for the type chips: "3 to go"
-  type GoalType = { contentFormatId: string; goal: number; done: number; open: number; need: number; points: number };
+  // pods: a floater's goal of the type, pod by pod (Set goals): whose work it is, its channels and
+  // ad brands, and what each still needs ("Pod A 6 · Pod E 4 to go")
+  type GoalPod = { podId: string; name: string; channelIds: string[]; adTeamIds: string[]; jobs: number; done: number; left: number };
+  type GoalType = { contentFormatId: string; goal: number; done: number; open: number; need: number; points: number; pods?: GoalPod[] };
   const [goalInfo, setGoalInfo] = useState<{ goalPoints: number; types: GoalType[] } | null>(null);
+  const podsFor = (cf: string | null | undefined): GoalPod[] => (cf ? goalInfo?.types.find((g) => g.contentFormatId === cf)?.pods ?? [] : []);
   useEffect(() => {
     if (!creating || !draft.editor_id) { setGoalInfo(null); return; }
     let live = true;
@@ -3111,6 +3134,9 @@ export function TaskPanel({ mode, task, canWrite, editors, channels: yourBrands,
                         <span>{f.icon} {f.name}</span>
                         <small>{sizes}</small>
                         {note && <em className={"tp2-type-goal " + note.cls}>{note.text}</em>}
+                        {note?.cls === "need" && podsFor(f.id).some((p) => p.left > 0) && (
+                          <em className="tp2-type-goal pods">{podsFor(f.id).filter((p) => p.left > 0).map((p) => `${p.name} ${p.left}`).join(" · ")} to go</em>
+                        )}
                       </button>
                     );
                   };
@@ -3271,12 +3297,12 @@ export function TaskPanel({ mode, task, canWrite, editors, channels: yourBrands,
                       {adByTeam ? (
                         <select className="t" value={draft.ad_team_id ?? ""} aria-label="Ad brand this ad is for" onChange={(e) => setDraft((d) => ({ ...d, ad_team_id: e.target.value || null }))}>
                           <option value="">Pick a team</option>
-                          {(adTeams ?? []).map((x) => <option key={x.id} value={x.id}>{x.name}{x.leadName ? ` · ${x.leadName}` : ""}</option>)}
+                          {byPods(podsFor(cur.content_format_id), adTeams ?? [], "adTeamIds", (x) => <option key={x.id} value={x.id}>{x.name}{x.leadName ? ` · ${x.leadName}` : ""}</option>)}
                         </select>
                       ) : (
                         <select className="t" value={draft.channel_id ?? ""} onChange={(e) => setDraft((d) => ({ ...d, channel_id: e.target.value || null }))}>
                           <option value="">Pick a brand</option>
-                          {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          {byPods(podsFor(cur.content_format_id), channels, "channelIds", (c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </select>
                       )}
                     </label>

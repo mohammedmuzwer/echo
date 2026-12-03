@@ -44,7 +44,7 @@ type Draft = Record<string, string>;
 // need: the most of each type they should be given, and which of their places ask for it
 type Need = Record<string, { n: number; from: string[] }>;
 type ChanPart = { names: string[]; need: Need; bare: boolean };
-type PodOf = { id?: string; name: string; kinds: string[] | null };
+type PodOf = { id?: string; name: string; kinds: string[] | null; floater?: boolean };
 type Chan = { names: string[]; social: ChanPart; ads: ChanPart };
 const CAT: Record<string, string> = { social: "Social", ad: "Ads", service: "Service", project: "Project" };
 // does a type fit these kinds of work (null: every kind; a type with no kind always fits)
@@ -85,6 +85,14 @@ const bandOf = (c: ReturnType<typeof calc>) =>
     : c.util >= 0.85 ? { cls: "good", icon: IC.ok, l: "Good fit" }
     : { cls: "warn", icon: IC.info, l: `Room for ${fmtHours(c.capH - c.plan)} more` };
 const isDirty = (d: GoalsResp, dr: Draft) => JSON.stringify(dr) !== JSON.stringify(draftOf(d));
+// A floater's goals by pod (server/src/floater-goals.js): "type|pod" → jobs, as typed. Their goal is
+// still the total per type (Jobs, the pods added up); this says whose work it is (3 Dec 2026)
+type Split = Record<string, string>;
+const splitKey = (cf: string, podId: string) => `${cf}|${podId}`;
+const splitSame = (a: Split, b: Split) => {
+  const norm = (x: Split) => JSON.stringify(Object.entries(x).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k}=${Number(v)}`).sort());
+  return norm(a) === norm(b);
+};
 
 function Face({ editor, size = "md" }: { editor: Pick<Editor, "name" | "image_url">; size?: "sm" | "md" }) {
   return editor.image_url
@@ -117,6 +125,11 @@ export function SetGoals() {
   const [chanOf, setChanOf] = useState<Record<string, Chan>>({});
   // what each pod's own channels need together, so its people together aren't given past it
   const [podNeed, setPodNeed] = useState<Record<string, Need>>({});
+  // the pods holding channels, in order (floater pods hold none), for the floaters
+  const [podList, setPodList] = useState<{ id: string; name: string }[]>([]);
+  // each floater's saved goals by pod, and what's typed of them (null: the database can't hold them yet)
+  const [savedSplit, setSavedSplit] = useState<Record<string, Split> | null>(null);
+  const [splitDrafts, setSplitDrafts] = useState<Record<string, Split>>({});
   const [scheduleTypes, setScheduleTypes] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
@@ -135,11 +148,13 @@ export function SetGoals() {
     let live = true;
     setData(null);
     setDrafts({});
+    setSplitDrafts({});
     setLoadError(false);
     const want = new Set(ids.split(","));
     api<{
       people: Record<string, GoalsResp>; brandNeed?: Record<string, number>; brandNames?: Record<string, string[]>; copyFrom?: string[]; podOf?: Record<string, PodOf>;
-      chanOf?: Record<string, Chan>; podNeed?: Record<string, Need>; scheduleTypes?: string[];
+      chanOf?: Record<string, Chan>; podNeed?: Record<string, Need>; podList?: { id: string; name: string }[]; scheduleTypes?: string[];
+      floaterSplit?: Record<string, Record<string, Record<string, number>>> | null;
     }>(`/goals/set-all?month=${month}-01`)
       .then((d) => {
         if (!live) return;
@@ -150,13 +165,18 @@ export function SetGoals() {
         setPodOf(d.podOf ?? {});
         setChanOf(d.chanOf ?? {});
         setPodNeed(d.podNeed ?? {});
+        setPodList(d.podList ?? []);
+        setSavedSplit(d.floaterSplit ? Object.fromEntries(Object.entries(d.floaterSplit).map(([id, types]) => [id,
+          Object.fromEntries(Object.entries(types).flatMap(([cf, pods]) => Object.entries(pods).map(([pod, n]) => [splitKey(cf, pod), String(n)])))])) : null);
         setScheduleTypes(d.scheduleTypes ?? []);
       })
       .catch(() => { if (live) setLoadError(true); });
     return () => { live = false; };
   }, [editors, ids, month, reload]);
 
-  const unsaved = Object.keys(drafts).filter((id) => data?.[id] && isDirty(data[id], drafts[id]));
+  const splitDirty = (id: string) => !!splitDrafts[id] && !splitSame(splitDrafts[id], savedSplit?.[id] ?? {});
+  const unsaved = [...new Set([...Object.keys(drafts), ...Object.keys(splitDrafts)])]
+    .filter((id) => data?.[id] && (isDirty(data[id], drafts[id] ?? draftOf(data[id])) || splitDirty(id)));
   function setMonth(m: string) {
     if (m === month) return;
     if (unsaved.length && !window.confirm(`You have goals that aren't saved for ${unsaved.length === 1 ? "1 person" : `${unsaved.length} people`}. Leave them?`)) return;
@@ -198,19 +218,89 @@ export function SetGoals() {
   const schedules = new Set(scheduleTypes);
   const perBrand = (r: Row) => r.category === "social" || r.category === "ad" || schedules.has(r.contentFormatId);
   const partOf = (ch: Chan, r: Row) => (r.category === "ad" ? ch.ads : ch.social);
+  const jobsOf = (p: Editor, cf: string) => Number((drafts[p.id] ?? draftOf(data[p.id]))[cf] || 0);
+  // Floaters (a floater pod in Pods) take what a full pod's channels still need: once everyone
+  // in a pod is at 90% or more of their hours, what Brand goals asks of its channels past its
+  // own people's goals can go to a floater, from any pod (the user's rule, 3 Dec 2026)
+  const FULL = 0.9;
+  const isFloater = (p: Editor) => !!podOf[p.id]?.floater;
+  const counting = loaded.filter(countsInTaskScore);
+  const utilOf = (p: Editor) => calc(data[p.id], drafts[p.id] ?? draftOf(data[p.id])).util;
+  // each pod holding channels: its own people (who count), who still has room, and whether it's
+  // full (a pod with nobody in it can't fill its own need, so it counts as full)
+  const podsInfo = podList.map((pd) => {
+    const ppl = counting.filter((x) => podOf[x.id]?.id === pd.id && !isFloater(x));
+    const room = ppl.filter((x) => utilOf(x) < FULL);
+    return { ...pd, ppl, room, full: !room.length };
+  });
+  // what a pod's channels still need of a type past its own people's goals
+  const leftOf = (pd: (typeof podsInfo)[number], cf: string) => Math.max(0, (podNeed[pd.id]?.[cf]?.n ?? 0) - pd.ppl.reduce((t, x) => t + jobsOf(x, cf), 0));
+  const floatGiven = (cf: string) => counting.filter(isFloater).reduce((t, x) => t + jobsOf(x, cf), 0);
+  // a floater's goals by pod, as typed: one pod's share of a type, and all their pods' together
+  const splitReady = savedSplit !== null;
+  const splitOf = (id: string): Split => splitDrafts[id] ?? savedSplit?.[id] ?? {};
+  const podJobs = (p: Editor, cf: string, podId: string) => Number(splitOf(p.id)[splitKey(cf, podId)] || 0);
+  const splitSum = (p: Editor, cf: string) => Object.entries(splitOf(p.id)).reduce((t, [k, v]) => t + (k.startsWith(`${cf}|`) ? Number(v) || 0 : 0), 0);
+  const floatSplit = (podId: string, cf: string) => counting.filter(isFloater).reduce((t, x) => t + podJobs(x, cf, podId), 0);
+  // what the floaters take of a pod's leftover: their goals for that pod; before the database can
+  // hold those, their jobs shared out over the full pods' leftover, pod by pod in order
+  const floatTake = (podId: string, cf: string) => {
+    if (splitReady) return floatSplit(podId, cf);
+    let rest = floatGiven(cf);
+    for (const pd of podsInfo) {
+      const take = pd.full ? Math.min(leftOf(pd, cf), rest) : 0;
+      if (pd.id === podId) return take;
+      rest -= take;
+    }
+    return 0;
+  };
+  // first names, with the next name's first letter when two people share one ("Rahul R", "Rahul")
+  const firstOf = (p: Editor) => {
+    const [f, n2] = p.name.trim().split(/\s+/);
+    return n2 && loaded.some((x) => x.id !== p.id && x.name.trim().split(/\s+/)[0].toLowerCase() === f.toLowerCase()) ? `${f} ${n2[0].toUpperCase()}` : f;
+  };
+  const pct = (p: Editor) => `${firstOf(p)} at ${Math.floor(utilOf(p) * 100)}%`;
+  // Past 90% nothing stops: you can give a full pod's people more, or share it with a floater
+  const hasFloaters = counting.some(isFloater);
   const fitsFor = (p: Editor) => {
     const k = kindsFor(p).kinds, ch = chanOf[p.id];
+    // a floater: the types the pods' channels ask for (with no brand goals yet, any)
+    if (isFloater(p)) return (r: Row) => fitsKinds(k, r) && (!perBrand(r) || !podList.length || podList.some((pd) => r.contentFormatId in (podNeed[pd.id] ?? {})));
     return (r: Row) => {
       if (!fitsKinds(k, r)) return false;
       if (!perBrand(r) || !ch) return true;
       return r.contentFormatId in partOf(ch, r).need;
     };
   };
-  const jobsOf = (p: Editor, cf: string) => Number((drafts[p.id] ?? draftOf(data[p.id]))[cf] || 0);
   // a goal on one of their channels' types, but past what those channels need: theirs alone,
-  // or their pod's people together past what the pod's channels need (null: within it)
+  // or their pod's people together past what the pod's channels need (null: within it).
+  // A floater's: pod by pod, the floaters together past what that pod still needs, or a pod
+  // whose own people still have room; before goals by pod, the floaters together past what
+  // full pods still need
   const overOf = (p: Editor, r: Row): string | null => {
     const ch = chanOf[p.id], cf = r.contentFormatId, mine = jobsOf(p, cf);
+    if (isFloater(p)) {
+      if (!perBrand(r) || mine <= 0 || !podList.length) return null;
+      if (splitReady) {
+        const inPods = splitSum(p, cf);
+        if (inPods > mine) return `Its pods add up to ${inPods}, more than ${mine} · fix one`;
+        for (const pd of podsInfo) {
+          if (podJobs(p, cf, pd.id) <= 0) continue;
+          const left = leftOf(pd, cf), all = floatSplit(pd.id, cf);
+          if (all > left) return `${pd.name} needs only ${left} more · ${all - left} over · lower it`;
+          if (!pd.full) return `${pd.name} isn't full yet (${andList(pd.room.map(pct))}) · give it to its people first`;
+        }
+        return null;
+      }
+      const given = floatGiven(cf);
+      const all = podsInfo.reduce((t, pd) => t + leftOf(pd, cf), 0);
+      const fullLeft = podsInfo.reduce((t, pd) => t + (pd.full ? leftOf(pd, cf) : 0), 0);
+      if (given <= fullLeft) return null;
+      if (given > all) return `${given - all} more than the pods still need · lower it`;
+      // within what's left, but some of it is in pods whose own people still have room
+      const roomy = podsInfo.filter((pd) => !pd.full && leftOf(pd, cf) > 0);
+      return `${andList(roomy.map((pd) => pd.name))} ${roomy.length === 1 ? "isn't" : "aren't"} full yet (${andList(roomy.flatMap((pd) => pd.room).map(pct))}) · give it to them first`;
+    }
     if (!ch || !perBrand(r) || mine <= 0) return null;
     const need = partOf(ch, r).need[cf];
     if (!need) return null; // not one of their channels' types: the other note says so
@@ -232,12 +322,26 @@ export function SetGoals() {
   const dr = drafts[sel.id] ?? draftOf(sd);
   const c = calc(sd, dr);
   const b = bandOf(c);
-  const dirty = isDirty(sd, dr);
+  const dirty = isDirty(sd, dr) || splitDirty(sel.id);
   const ownHours = c.cap.workingDays !== team.workingDays || c.cap.hoursPerDay !== team.hoursPerDay;
   const first = sel.name.split(" ")[0];
   const goalPoints = goalPointsTotal(c.rows.map((x) => ({ jc: x.jobs || null, points: x.r.points })));
   const balance = c.capH - c.plan;
-  const setJobs = (id: string, v: string) => setDrafts((s) => ({ ...s, [sel.id]: { ...(s[sel.id] ?? draftOf(sd)), [id]: v } }));
+  const setJobs = (id: string, v: string) => {
+    setDrafts((s) => ({ ...s, [sel.id]: { ...(s[sel.id] ?? draftOf(sd)), [id]: v } }));
+    // a floater's type cleared: its pods' shares go with it
+    if (!v.trim() && splitReady && Object.keys(splitOf(sel.id)).some((k) => k.startsWith(`${id}|`))) {
+      setSplitDrafts((s) => ({ ...s, [sel.id]: Object.fromEntries(Object.entries(s[sel.id] ?? savedSplit?.[sel.id] ?? {}).filter(([k]) => !k.startsWith(`${id}|`))) }));
+    }
+  };
+  // a floater's share of a type for one pod: their Jobs for it become all their pods' added up
+  const setPodJobs = (cf: string, podId: string, v: string) => {
+    const next = { ...splitOf(sel.id), [splitKey(cf, podId)]: v };
+    setSplitDrafts((s) => ({ ...s, [sel.id]: next }));
+    const sum = Object.entries(next).reduce((t, [k, x]) => t + (k.startsWith(`${cf}|`) ? Number(x) || 0 : 0), 0);
+    const any = Object.entries(next).some(([k, x]) => k.startsWith(`${cf}|`) && x.trim() !== "");
+    setDrafts((s) => ({ ...s, [sel.id]: { ...(s[sel.id] ?? draftOf(sd)), [cf]: any ? String(sum) : "" } }));
+  };
   // how many of a type the whole team's goals give out, as typed (unsaved too)
   const givenOf = (cf: string) => loaded.filter(countsInTaskScore).reduce((n, p) => n + Number((drafts[p.id] ?? draftOf(data[p.id]))[cf] || 0), 0);
   // For someone on channels: what their own channels need of these types (Brand goals), and what
@@ -252,21 +356,25 @@ export function SetGoals() {
       if (!nd) continue;
       n += nd.n;
       for (const f of nd.from) if (!from.includes(f)) from.push(f);
-      given += loaded.filter(countsInTaskScore).reduce((t, x) => {
-        const nx = chanOf[x.id] ? partOf(chanOf[x.id], r).need[i] : undefined;
+      given += counting.reduce((t, x) => {
+        const nx = chanOf[x.id] && !isFloater(x) ? partOf(chanOf[x.id], r).need[i] : undefined;
         return t + (nx && nx.from.some((f) => nd.from.includes(f)) ? jobsOf(x, i) : 0);
       }, 0);
     }
     const order = partOf(ch, r).names; // their channels in one order, whichever type named them first
     from.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    // and what floaters take of their pod's leftover, once it's full
+    const podId = podOf[sel.id]?.id;
+    if (podId) for (const i of ids) given += floatTake(podId, i);
     return { n, given, from };
   };
   // Settings › Tasks & time › Who does what: only the types of the kinds of work they do,
   // and any type they already have jobs on (saved or typed; a 0 isn't a goal). "Show them" brings the rest.
   const { kinds, podName, podKinds } = kindsFor(sel);
   const selPod = podOf[sel.id]?.id ?? null;
-  // their channels and ad brands (Pods); none when they're in no pod
-  const chan = chanOf[sel.id] ?? null;
+  const selFloat = isFloater(sel);
+  // their channels and ad brands (Pods); none when they're in no pod, and a floater's come from the full pods
+  const chan = selFloat ? null : chanOf[sel.id] ?? null;
   const fits = fitsFor(sel);
   // goals to fix, shown in red: outside their work (their pod's kinds, their own, or what their
   // channels ask for), or past what their channels need
@@ -274,6 +382,7 @@ export function SetGoals() {
   const outWhy = (r: Row) => {
     if (fits(r)) return overOf(sel, r) ?? "";
     if (!fitsKinds(kinds, r)) return podKinds && r.category && !podKinds.includes(r.category) ? `Not ${podName}'s work · clear it or move it` : `Not ${first}'s kind of work · clear it or move it`;
+    if (selFloat) return "No pod's channels ask for it in Brand goals · clear it";
     const part = chan && partOf(chan, r), whose = podName ?? `${first}'s pod`;
     if (!part || !part.names.length) return r.category === "ad" ? `${whose} has no ad brand · clear it or move it` : `${whose} has no channel · clear it or move it`;
     if (part.bare) return `${andList(part.names)} ${part.names.length === 1 ? "has" : "have"} no brand goals yet · set them in Brand goals, or clear it`;
@@ -287,7 +396,7 @@ export function SetGoals() {
   const shownRows = showAll ? c.rows : c.rows.filter((x) => keep.has(x.r.contentFormatId));
   const kindWords = (kinds && kinds.length ? andList(kinds.map((k) => CAT[k] ?? k)) : "no goal work") + (podKinds ? ` (${podName})` : "");
   // "does Social, Service and Project (Pod A) and works on Doctor Farmer"
-  const doesWords = [kinds ? `does ${kindWords}` : "", chan ? `works on ${andList(chan.names)}` : ""].filter(Boolean).join(" and ");
+  const doesWords = [kinds ? `does ${kindWords}` : "", chan ? `works on ${andList(chan.names)}` : "", selFloat ? "takes what full pods still need" : ""].filter(Boolean).join(" and ");
 
   async function save() {
     if (!dirty) return;
@@ -297,16 +406,28 @@ export function SetGoals() {
       return v && (!Number.isInteger(Number(v)) || Number(v) < 0);
     });
     if (bad) { toast.error(`Jobs for ${bad.name} must be a whole number.`); return; }
+    // a floater's goals by pod: whole numbers, and each type's pods no more than its Jobs
+    const split = splitReady && selFloat
+      ? Object.entries(splitOf(sel.id)).filter(([, v]) => v.trim() !== "").map(([k, v]) => { const [contentFormatId, podId] = k.split("|"); return { podId, contentFormatId, jobs: Number(v) }; })
+      : undefined;
+    if (split?.some((x) => !Number.isInteger(x.jobs) || x.jobs < 0)) { toast.error("Each pod's share must be a whole number."); return; }
+    const past = split && sd.rows.find((r) => splitSum(sel, r.contentFormatId) > Number(dr[r.contentFormatId] || 0));
+    if (past) { toast.error(`${past.name}: its pods add up to more than its Jobs. Fix one first.`); return; }
     setSaving(true);
     try {
       const goals = sd.rows.map((r) => {
         const v = dr[r.contentFormatId]?.trim();
         return { contentFormatId: r.contentFormatId, jc: v ? Number(v) : null, jph: jphOf(r) };
       });
-      await api("/goals", { method: "PUT", body: JSON.stringify({ editorId: sel.id, month: `${month}-01`, goals }) });
+      const kept = split?.filter((x) => x.jobs > 0);
+      await api("/goals", { method: "PUT", body: JSON.stringify({ editorId: sel.id, month: `${month}-01`, goals, ...(kept ? { split: kept } : {}) }) });
       const fresh = await api<GoalsResp>(`/goals?editorId=${sel.id}&month=${month}-01`);
       setData((s) => ({ ...(s ?? {}), [sel.id]: fresh }));
       setDrafts((s) => { const n = { ...s }; delete n[sel.id]; return n; });
+      if (kept) {
+        setSavedSplit((s) => s && { ...s, [sel.id]: Object.fromEntries(kept.map((x) => [splitKey(x.contentFormatId, x.podId), String(x.jobs)])) });
+        setSplitDrafts((s) => { const n = { ...s }; delete n[sel.id]; return n; });
+      }
       toast.success(`Goals saved for ${sel.name} · Team goals updated.`);
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Couldn't save the goals.");
@@ -314,7 +435,10 @@ export function SetGoals() {
       setSaving(false);
     }
   }
-  const discard = () => setDrafts((s) => { const n = { ...s }; delete n[sel.id]; return n; });
+  const discard = () => {
+    setDrafts((s) => { const n = { ...s }; delete n[sel.id]; return n; });
+    setSplitDrafts((s) => { const n = { ...s }; delete n[sel.id]; return n; });
+  };
 
   // Last month's goals, for everyone with none this month yet (a month that's over stays locked)
   const [py, pm] = month.split("-").map(Number);
@@ -368,7 +492,7 @@ export function SetGoals() {
                   <Face editor={p} size="sm" />
                   <span>
                     <b>{p.name}<PositionMark designation={p.designation} /></b>
-                    <small>{mate && <span className="gs-mate">Same pod · </span>}{unsaved.includes(p.id) ? "Unsaved · " : ""}{!countsInTaskScore(p) ? "Exempt · clear their goals · " : ""}{fmtHours(pc.plan)} of {fmtHours(pc.capH)}</small>
+                    <small>{mate && <span className="gs-mate">Same pod · </span>}{isFloater(p) ? "Floater · " : ""}{unsaved.includes(p.id) ? "Unsaved · " : ""}{!countsInTaskScore(p) ? "Exempt · clear their goals · " : ""}{fmtHours(pc.plan)} of {fmtHours(pc.capH)}</small>
                     {outsideOf(p) > 0 && <small className="gs-outtag">{outsideOf(p)} goal{outsideOf(p) === 1 ? "" : "s"} to fix</small>}
                   </span>
                   <em className={"gs-u " + pb.cls}>{Math.floor(pc.util * 100)}%</em>
@@ -404,6 +528,20 @@ export function SetGoals() {
                   : "From the team's work calendar — change it in Settings › General"}</small>
               </span>
             </div>
+            {selFloat && podsInfo.length > 0 && (
+              <div className="gs-float">
+                <p><b>{first} is a floater.</b> A pod's leftover can go to {first} once everyone in that pod is at {FULL * 100}% or more of their hours. Past {FULL * 100}% it's your choice: give that pod's people more, or share it with {first}.
+                  {splitReady && ` Give each type's jobs pod by pod, so ${first} knows whose work it is.`}</p>
+                <ul>
+                  {podsInfo.map((pd) => (
+                    <li key={pd.id} className={pd.full ? "full" : ""}>
+                      <b>{pd.name}</b>
+                      <span>{pd.full ? (pd.ppl.length ? "Full · all at 90% or more · a floater can take its leftover" : "Nobody in it · a floater can take its work") : `Not full · ${andList(pd.room.map(pct))}`}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </section>
 
           <section className="gl-card">
@@ -439,14 +577,37 @@ export function SetGoals() {
                         </button>
                       )}
                       {(() => {
+                        // a floater: what each pod still needs past its own people's goals, and what
+                        // the floaters are given of the full pods' share
+                        if (selFloat && perBrand(x.r) && podsInfo.length) {
+                          const parts = podsInfo.map((pd) => ({ pd, left: needIds.reduce((t, i) => t + leftOf(pd, i), 0) })).filter((o) => o.left > 0);
+                          const given = needIds.reduce((t, i) => t + floatGiven(i), 0);
+                          if (!parts.length && !given) return null;
+                          const fullLeft = parts.filter((o) => o.pd.full).reduce((t, o) => t + o.left, 0);
+                          const g = giveWords(fullLeft, given);
+                          const where = parts.map((o) => `${o.pd.name} ${o.left}${o.pd.full ? "" : " (not full)"}`).join(" · ");
+                          return (
+                            <small className={"gs-need wrap " + (!fullLeft && !given ? "" : g.cls === "over" ? "bad" : g.cls)}
+                              title="From Goals › Brand goals: what each pod's channels still need past its own people's goals. Floaters can take a pod's leftover once everyone in it is at 90% or more of their hours.">
+                              {parts.length ? `Left over: ${where}` : "No pod has any left"}{fullLeft || given ? ` · ${g.text}` : ""}
+                            </small>
+                          );
+                        }
                         // on channels: their own channels' need (all given is green; past it is red)
                         if (chan && perBrand(x.r)) {
                           const own = ownNeed(needIds, x.r);
                           if (!own || own.n <= 0) return null;
                           const g = giveWords(own.n, own.given);
+                          // their pod is full (everyone at 90% or more): what's left can go to them or a floater
+                          const share = hasFloaters && own.given < own.n && !!podsInfo.find((pd) => pd.id === selPod)?.full;
+                          // the floaters' share of it for their pod (given counts it too): "floater Sasil 10"
+                          const fl = selPod && splitReady
+                            ? counting.filter(isFloater).map((f) => ({ f, n: needIds.reduce((t, i) => t + podJobs(f, i, selPod), 0) })).filter((o) => o.n > 0)
+                            : [];
+                          const flWords = fl.length ? ` · floater ${fl.map((o) => `${firstOf(o.f)} ${o.n}`).join(", ")}` : "";
                           return (
-                            <small className={"gs-need " + (g.cls === "over" ? "bad" : g.cls)} title={`From Goals › Brand goals: what ${andList(own.from)} ${own.from.length === 1 ? "needs" : "need"} of it this month, and what the goals of the people on ${own.from.length === 1 ? "it" : "them"} give out`}>
-                              {andList(own.from)} {own.from.length === 1 ? "needs" : "need"} {own.n} · {g.text}
+                            <small className={"gs-need " + (g.cls === "over" ? "bad" : g.cls) + (share || fl.length ? " wrap" : "")} title={`From Goals › Brand goals: what ${andList(own.from)} ${own.from.length === 1 ? "needs" : "need"} of it this month, and what the goals of the people on ${own.from.length === 1 ? "it" : "them"} give out${fl.length ? `, ${andList(fl.map((o) => `${o.f.name}'s ${o.n}`))} as a floater for ${podName} too` : ""}${share ? `. Everyone in ${podName} is at 90% or more, so you can give ${first} more or share it with a floater.` : ""}`}>
+                              {andList(own.from)} {own.from.length === 1 ? "needs" : "need"} {own.n} · {g.text}{flWords}{share ? ` · give ${first} more, or share with a floater` : ""}
                             </small>
                           );
                         }
@@ -457,6 +618,37 @@ export function SetGoals() {
                         const names = asking.every((i) => needNames[i]?.length) ? [...new Set(asking.flatMap((i) => needNames[i]))] : [];
                         const who = names.length ? `${andList(names)} ${names.length === 1 ? "needs" : "need"}` : "Brands need";
                         return <small className={"gs-need " + g.cls} title={`From Goals › Brand goals: what ${names.length ? andList(names) : "the brands"} ${names.length === 1 ? "needs" : "need"} of it this month, and how much the whole team's goals give out`}>{who} {needAll} · {g.text}</small>;
+                      })()}
+                      {!sum && selFloat && splitReady && perBrand(x.r) && podsInfo.length > 0 && (() => {
+                        // a floater: their jobs of it pod by pod, so they know whose work it is. The full
+                        // pods with some left over, and any pod they already have a share for
+                        const cf = x.r.contentFormatId;
+                        const shown = podsInfo.filter((pd) => podJobs(sel, cf, pd.id) > 0 || (pd.full && leftOf(pd, cf) > 0));
+                        const inPods = splitSum(sel, cf), loose = x.jobs - inPods;
+                        if (!shown.length && loose <= 0) return null;
+                        return (
+                          <>
+                            {shown.length > 0 && (
+                              <span className="gs-pods" role="group" aria-label={`${x.r.name} by pod`}>
+                                {shown.map((pd) => {
+                                  // what that pod still needs past its own people and the other floaters
+                                  const room = Math.max(0, leftOf(pd, cf) - (floatSplit(pd.id, cf) - podJobs(sel, cf, pd.id)));
+                                  return (
+                                    <label key={pd.id} className={pd.full ? "" : "notfull"} title={`${pd.name}'s channels still need ${room} of it past its own people's goals${pd.full ? "" : `. Not full yet: ${andList(pd.room.map(pct))}`}`}>
+                                      <span>{pd.name}</span>
+                                      <input type="number" min={0} step={1} placeholder="—" aria-label={`${x.r.name} for ${pd.name}`}
+                                        value={splitOf(sel.id)[splitKey(cf, pd.id)] ?? ""} onChange={(e) => setPodJobs(cf, pd.id, e.target.value)} />
+                                      <small>of {room}</small>
+                                    </label>
+                                  );
+                                })}
+                              </span>
+                            )}
+                            {loose > 0 && shown.length > 0 && (
+                              <small className="gs-need warn wrap" title={`Type ${first}'s share for each pod; Jobs becomes them added up.`}>{loose} not given to a pod yet · give each pod its share</small>
+                            )}
+                          </>
+                        );
                       })()}
                       {out && <small className="gs-outnote">{outIds.has(x.r.contentFormatId) ? outWhy(x.r) : `${subs.filter((s) => outIds.has(s.r.contentFormatId)).length} sub-type goal${subs.filter((s) => outIds.has(s.r.contentFormatId)).length === 1 ? "" : "s"} to fix`}</small>}
                       {isMain && hasOld && <small className="gs-need warn" title="It has sub-types now, so it's only a heading. Clear this goal and give the jobs to its sub-types.">Goal from before its sub-types · clear it and use them</small>}
@@ -489,20 +681,21 @@ export function SetGoals() {
                 })}
               </div>
             </div>
-            {(kinds || chan) && (hiddenN > 0 || showAll) && (
+            {(kinds || chan || selFloat) && (hiddenN > 0 || showAll) && (
               <div className="gs-kinds">
                 <span>{showAll
                   ? `Showing every type. ${first} ${doesWords}.`
                   : `${hiddenN} type${hiddenN === 1 ? "" : "s"} hidden: ${first} ${doesWords}.`}</span>
                 <button type="button" className="gl-btn sm" onClick={() => setShowAllFor(showAll ? null : sel.id)}>{showAll ? "Show only theirs" : "Show them"}</button>
                 {kinds && <Link to="/settings?s=tasks&t=people">Change in Settings › Tasks &amp; time</Link>}
-                {chan && <Link to={`/pods?month=${month}`}>Channels in Pods</Link>}
+                {(chan || selFloat) && <Link to={`/pods?month=${month}`}>{selFloat ? "Pods" : "Channels in Pods"}</Link>}
               </div>
             )}
             <p className="gs-hint">
               Leave Jobs blank when there's no goal for that type. Hrs / job is each type's time from Settings › Tasks &amp; time. R1 · R2 splits
               the target across the two reviews. The green and orange line comes from Brand goals: for someone in a pod, what their own
               channels need of it and what the people on those channels are given; for someone in no pod, every brand that needs it and what the whole team is given.
+              A floater gets what a pod still needs past its own people's goals, once everyone in that pod is at 90% or more; give it pod by pod, and their Jobs are the pods added up.
               A type with sub-types is only a heading: open it and give the jobs to its sub-types.
             </p>
           </section>

@@ -92,6 +92,14 @@ export type AttToday = {
   // your CL / SL this year, and how many requests wait for a manager (null
   // before the database has leave)
   leave?: TodayLeave | null;
+  // after a late start today (past the grace, not covered by a permission): when you came in,
+  // how late after opening, and this week's late-start days, Monday on (Home's late notice)
+  lateWeek?: LateWeek | null;
+};
+export type LateWeek = {
+  today: boolean; checkInAt: string | null; lateMinutes: number;
+  // this week (Monday on): the late days and minutes in all; this month (the 1st on): how many and the minutes
+  days: string[]; weekMinutes?: number; monthDays?: number; monthMinutes?: number;
 };
 export type TodayLeave = { year: number; counting: boolean; balance: LeaveBalance | null; waiting: number; teamWaiting: number; canApprove: boolean };
 

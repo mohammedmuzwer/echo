@@ -12,13 +12,17 @@ export type Period = "h1" | "h2" | "m";
 // credit and Other work, server/src/goal-score.js rule 6): filled (jobs),
 // creditHours, counted (the jobs that count with it), and ownHours (the hours
 // of the jobs done toward it)
+// pods: a floater's goal of the type, pod by pod (server/src/floater-goals.js): whose work it
+// is, its channels (places), the period's share (jobs) and what's done on those channels
+export type PodShare = { podId: string; name: string; places: string[]; jobs: number; done: number };
 export type PerfRow = {
   contentFormatId: string; name: string; goalJC: number; goalAdjusted?: number; periodGoal?: number; actualJC: number; points: number;
-  filled?: number; creditHours?: number; counted?: number; ownHours?: number;
+  filled?: number; creditHours?: number; counted?: number; ownHours?: number; pods?: PodShare[];
 };
 export type GoalLine = {
   id: string; name: string; month: number; target: number; done: number;
   adj: { counted: number; creditHours: number; ownHours: number };
+  pods?: PodShare[];
 };
 
 function lastDay(month: string) {
@@ -58,7 +62,7 @@ export function goalLines(rows: PerfRow[], per: Period): GoalLine[] {
       const target = tenths(r.periodGoal ?? (per === "h1" ? first : per === "h2" ? goal - first : goal));
       const done = r.actualJC;
       const adj = { counted: r.counted ?? Math.min(done, target), creditHours: r.creditHours ?? 0, ownHours: r.ownHours ?? 0 };
-      return { id: r.contentFormatId, name: r.name, month: tenths(goal), target, done, adj };
+      return { id: r.contentFormatId, name: r.name, month: tenths(goal), target, done, adj, ...(r.pods?.length ? { pods: r.pods } : {}) };
     })
     .filter((l) => l.target > 0);
 }

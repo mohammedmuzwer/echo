@@ -39,7 +39,11 @@ type Data = {
   // each pod's look, set by its people: an emoji and a cover pattern on its banner,
   // and a picture (pic: a stamp of it; the picture comes from GET /pods/:id/picture)
   looks?: Record<string, { emoji: string | null; cover: Cover | null; pic?: string | null }>;
+  // the floaters helping each pod this month (Set goals splits their goals by pod): pod id → each
+  // floater's types, their share for this pod and what's done on its channels
+  floaterHelp?: Record<string, Help[]>;
 };
+type Help = { editorId: string; types: { contentFormatId: string; name: string; jobs: number; done: number }[] };
 type Cover = "glow" | "waves" | "dots" | "stripes" | "plain";
 const COVERS: { id: Cover; label: string }[] = [{ id: "glow", label: "Glow" }, { id: "waves", label: "Waves" }, { id: "dots", label: "Dots" }, { id: "stripes", label: "Stripes" }, { id: "plain", label: "Plain" }];
 const EMOJIS = ["🚀", "🔥", "⚡", "🌱", "🎯", "🦁", "🐯", "🌊", "🌟", "💎", "🎬", "📣", "🧠", "🏆", "🎨", "🛠️", "🌈", "🍀"];
@@ -310,6 +314,28 @@ const MI = {
   x: mi(<path d="M6 6l12 12M18 6 6 18" />, 15),
 };
 // a progress bar: done of a whole (pct 0…1+), its colour by how it stands
+// The floaters' work for a pod ("Sasil · Reels 4 of 10 done"), or, for a floater pod, where its people
+// help ("Sasil → Pod A · Reels 4 of 10 done")
+function helpLines(data: Ready, p: Pod): { key: string; who: string; text: string }[] {
+  const help = data.floaterHelp ?? {}, s = data.structure;
+  const name = (id: string) => data.people.find((x) => x.id === id)?.name ?? "Someone";
+  const words = (h: Help) => h.types.map((t) => `${t.name} ${t.done} of ${t.jobs} done`).join(" · ");
+  if (p.kind !== "floater") return (help[p.id] ?? []).map((h) => ({ key: h.editorId, who: name(h.editorId), text: words(h) }));
+  const podName = (id: string) => s.pods.find((x) => x.id === id)?.name ?? "A pod";
+  return sorted(s).flatMap((pd) => (help[pd.id] ?? []).filter((h) => s.members[h.editorId]?.podId === p.id)
+    .map((h) => ({ key: `${pd.id}:${h.editorId}`, who: `${name(h.editorId)} → ${podName(pd.id)}`, text: words(h) })));
+}
+function HelpList({ data, p, head }: { data: Ready; p: Pod; head: string }) {
+  const lines = helpLines(data, p);
+  if (!lines.length) return null;
+  return (
+    <>
+      <div className={head}>{p.kind === "floater" ? "Where they help" : "Floater help"} · {lines.length}</div>
+      {lines.map((l) => <p key={l.key} className="pd-help"><b>{l.who}</b><small>{l.text}</small></p>)}
+    </>
+  );
+}
+
 function MBar({ pct, cls = "" }: { pct: number | null; cls?: string }) {
   return <span className={"pd-mbar " + cls} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(1, pct ?? 0)) * 100}%` }} /></span>;
 }
@@ -466,7 +492,7 @@ function PodMap({ data, goalsBy, podGoals, onEdit }: {
               <span className="pd-mpchev">{MI.chev}</span>
             </button>
           );
-        }) : <p className="pd-mpnote">No channels yet.</p>}
+        }) : <p className="pd-mpnote">{p.kind === "floater" ? "A floater pod holds no channels: its people help the pods that are full." : "No channels yet."}</p>}
         <div className="pd-mpsec">People · {n.people.length}{lead ? ` · led by ${lead.name}` : ""}</div>
         {n.people.length ? n.people.map((x) => {
           const h = hoursOf(x.goalHours, x.capacityHours), isLead = (s.members[x.id]?.roles ?? []).includes("lead");
@@ -479,6 +505,7 @@ function PodMap({ data, goalsBy, podGoals, onEdit }: {
             </button>
           );
         }) : <p className="pd-mpnote">Nobody yet.</p>}
+        <HelpList data={data} p={p} head="pd-mpsec" />
       </>
     );
   }
@@ -1182,6 +1209,7 @@ function PodList({ data, goalsBy, podGoals, commit, onEdit, onCopy, onFresh }: {
                 ) : <p className="pp-faint pd-none">None yet.</p>}
                 <div className="pd-sub">People · {ids.length}</div>
                 {ids.length ? ids.map((x) => personRow(x)) : <p className="pp-faint pd-none">Nobody yet.</p>}
+                <HelpList data={data} p={p} head="pd-sub" />
                 {goalsBy[p.id] && (
                   <Link className={"pd-goals" + (goalsBy[p.id].total && goalsBy[p.id].good === goalsBy[p.id].total ? " good" : "")} to={`/goals-board?tab=pod&month=${data.month}&pod=${p.id}`}>
                     <span>Pod goals</span>
@@ -1250,6 +1278,15 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
   // who may own or work on this pod's channels: its people, and floaters from any pod
   const choices = data.people.filter((x) => belongs(s, pod.id, x.id));
   const setPod = (f: Partial<Pod>) => commit((x) => { Object.assign(x.pods.find((p) => p.id === pod.id)!, f); });
+  // a floater pod holds no channels (the user's rule, 3 Dec 2026): turning a pod into one lets its channels go
+  const floater = pod.kind === "floater";
+  const setKind = (kind: Kind) => {
+    commit((x) => {
+      x.pods.find((p) => p.id === pod.id)!.kind = kind;
+      if (kind === "floater") for (const c of Object.values(x.channels)) if (c.podId === pod.id) c.podId = null;
+    });
+    if (kind === "floater" && keys.length) toast.message(`${keys.length === 1 ? "Its channel is" : `Its ${keys.length} channels are`} back under "Not in any pod": a floater pod holds none.`);
+  };
   const tickChannel = (key: string, on: boolean) => commit((x) => {
     const c = x.channels[key] ?? { podId: null, ownerId: null, backupId: null, ownerPct: DEFAULT_OWNER_PCT, crew: [] };
     x.channels[key] = { ...c, podId: on ? pod.id : null };
@@ -1293,7 +1330,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
               onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
           </label>
           <label>Type
-            <select className="kh-in" value={pod.kind} onChange={(e) => setPod({ kind: e.target.value as Kind })}>
+            <select className="kh-in" value={pod.kind} onChange={(e) => setKind(e.target.value as Kind)}>
               {KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
             </select>
           </label>
@@ -1308,7 +1345,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
             <button key={c} type="button" role="radio" aria-checked={pod.color === c} aria-label={`Colour ${c}`} className={pod.color === c ? "on" : ""} style={{ background: c }} onClick={() => setPod({ color: c })} />
           ))}
         </div>
-        {pod.kind === "floater" && <p className="pp-faint pd-hint">A floater pod supports the others: its people can own and work on channels in any pod.</p>}
+        {floater && <p className="pp-faint pd-hint">A floater pod supports the others. It holds no channels: its people take the work a full pod can't fit.</p>}
         <div className="pd-sub">What does this pod make?</div>
         <div className="pd-ticks">
           {MAKES.map((w) => {
@@ -1331,6 +1368,18 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
         </p>
       </div>
 
+      {floater ? (
+        <div className="pp-card pd-step">
+          <h2>2 · Where do floaters help?</h2>
+          <ul className="pd-rules">
+            <li>A floater pod holds no channels. Its people help the other pods.</li>
+            <li>In Set goals, once everyone in a pod is at 90% or more of their hours, what that pod's channels still need in Brand goals can go to a floater.</li>
+            <li>A floater can help more than one pod in the same month.</li>
+            <li>Their Social or Ads work on a pod's channel counts for that pod, and that pod's lead reviews it first.</li>
+            <li>A floater pod isn't ranked for Best pod.</li>
+          </ul>
+        </div>
+      ) : (
       <div className="pp-card pd-step">
         <div className="pd-stephd">
           <h2>2 · Which channels are in this pod?</h2>
@@ -1354,6 +1403,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
         ))}
         <p className="pp-faint pd-hint">Ticking one that sits in another pod moves it here.</p>
       </div>
+      )}
 
       <div className="pp-card pd-step">
         <div className="pd-stephd">
@@ -1397,6 +1447,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
         <p className="pp-faint pd-hint">Position and hours come from Team › Roster and Goals, so they're set there.</p>
       </div>
 
+      {!floater && (
       <div className="pp-card pd-step">
         <h2>5 · Who runs each channel?</h2>
         {keys.length ? keys.map((c) => {
@@ -1439,6 +1490,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
           );
         }) : <p className="pp-faint">Pick some channels in step 2 first.</p>}
       </div>
+      )}
 
       <div className="pd-endbar">
         <span className="pp-faint">Everything saves as you change it.</span>

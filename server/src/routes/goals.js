@@ -18,6 +18,7 @@ import { brandNamesByType, brandNeedByType, typesByPlace } from "./brand-goals.j
 import { headingError, headingTypes, notHeadingSql } from "../type-tree.js";
 import { disciplineByEditor, disciplineShares, raterOf, reviewsReady, rolesSeenBy } from "../discipline.js";
 import { jobCount } from "../job-count.js";
+import { floaterGoalsReady, podShares, splitRows, writeSplit } from "../floater-goals.js";
 
 export const goalsRouter = Router();
 
@@ -368,15 +369,16 @@ goalsRouter.get("/goals/set-all", requirePermission("edit_goals"), async (req, r
     const copyFrom = last.rows.map((r) => r.editor_id)
       .filter((id) => superHere || (id !== viewer.editorId && seesEditor(viewer, ranks, id)));
     // each person's pod this month and its kinds of work (Pods): Set goals offers only those
-    // types, and marks red a goal outside them
+    // types, and marks red a goal outside them. floater: in a floater pod, who takes what full
+    // pods' channels still need (the user's rule, 3 Dec 2026)
     const podOf = (await hasColumn("pod", "work_kinds")) ? Object.fromEntries((await pool.query(
-      `select pm.editor_id, p.id, p.name, p.work_kinds as kinds,
+      `select pm.editor_id, p.id, p.name, p.kind, p.work_kinds as kinds,
               array(select case when pc.channel_id is not null then 'c:' || pc.channel_id else 'a:' || pc.ad_team_id end
                       from pod_channel pc where pc.pod_id = p.id) as places
          from pod_member pm join pod p on p.id = pm.pod_id
         where pm.org_id = $1 and pm.month = $2`,
       [req.orgId, month],
-    )).rows.map((r) => [r.editor_id, { id: r.id, name: r.name, kinds: madeKinds(r.kinds, r.places ?? []) }])) : {};
+    )).rows.map((r) => [r.editor_id, { id: r.id, name: r.name, kinds: madeKinds(r.kinds, r.places ?? []), ...(r.kind === "floater" ? { floater: true } : {}) }])) : {};
     // each person's channels this month and the types those channels ask for in Brand goals:
     // Set goals offers them only those (the user's rule, 28 Nov 2026), and marks any other
     // Social, Ads or schedule goal they have red. Their channels: their pod's channels and ad
@@ -387,13 +389,19 @@ goalsRouter.get("/goals/set-all", requirePermission("edit_goals"), async (req, r
     // channels together, so its people can't together be given past it. Someone in no pod, or
     // a month with no brand goals at all: nothing narrowed.
     const chanOf = {}, podNeed = {};
+    // the pods holding channels, in their order (not floater pods: they hold none), for Set goals'
+    // floaters — who take what a full pod's channels still need (the user's rule, 3 Dec 2026)
+    let podList = [];
     const asked = (await hasColumn("pod_channel", "crew")) ? await typesByPlace(req.orgId, month) : null;
     if (asked) {
       const [{ rows: pcs }, { rows: pms }] = await Promise.all([
         pool.query(
-          `select pc.pod_id, pc.channel_id, pc.ad_team_id, pc.owner_id, pc.crew, coalesce(w.name, t.name) as name
-             from pod_channel pc left join workspace w on w.id = pc.channel_id left join ad_team t on t.id = pc.ad_team_id
-            where pc.org_id = $1 and pc.month = $2 and pc.pod_id is not null`,
+          `select pc.pod_id, pc.channel_id, pc.ad_team_id, pc.owner_id, pc.crew, coalesce(w.name, t.name) as name,
+                  p.name as pod_name, (p.kind = 'floater') as pod_floater, p.sort_order as pod_sort
+             from pod_channel pc join pod p on p.id = pc.pod_id
+             left join workspace w on w.id = pc.channel_id left join ad_team t on t.id = pc.ad_team_id
+            where pc.org_id = $1 and pc.month = $2
+            order by p.sort_order, p.name`,
           [req.orgId, month],
         ),
         pool.query("select editor_id, pod_id from pod_member where org_id = $1 and month = $2", [req.orgId, month]),
@@ -422,11 +430,19 @@ goalsRouter.get("/goals/set-all", requirePermission("edit_goals"), async (req, r
         chanOf[id] = { names: [...new Set(all.map(([, n]) => n))], social: part(all.filter(([p]) => p.startsWith("c:"))), ads: part(all.filter(([p]) => p.startsWith("a:"))) };
       }
       const byPod = {};
-      for (const r of pcs) (byPod[r.pod_id] ??= new Map()).set(placeKey(r), placeName(r));
+      for (const r of pcs) if (!r.pod_floater) (byPod[r.pod_id] ??= new Map()).set(placeKey(r), placeName(r));
       for (const [podId, m] of Object.entries(byPod)) podNeed[podId] = needOf([...m]);
+      podList = [...new Map(pcs.filter((r) => !r.pod_floater).map((r) => [r.pod_id, { id: r.pod_id, name: r.pod_name }])).values()];
     }
-    const [brandNeed, brandNames] = await Promise.all([brandNeedByType(req.orgId, month), brandNamesByType(req.orgId, month)]);
-    res.json({ month, people, brandNeed, brandNames, copyFrom, podOf, chanOf, podNeed, scheduleTypes: asked?.scheduleTypes ?? [] });
+    const [brandNeed, brandNames, ready] = await Promise.all([brandNeedByType(req.orgId, month), brandNamesByType(req.orgId, month), floaterGoalsReady()]);
+    // each floater's goal by pod (../floater-goals.js): editorId → { [typeId]: { [podId]: jobs } };
+    // null until the database has floater_goal (then Set goals splits nothing)
+    let floaterSplit = null;
+    if (ready) {
+      floaterSplit = {};
+      for (const r of await splitRows(req.orgId, month)) ((floaterSplit[r.editorId] ??= {})[r.contentFormatId] ??= {})[r.podId] = r.jobs;
+    }
+    res.json({ month, people, brandNeed, brandNames, copyFrom, podOf, chanOf, podNeed, podList, floaterSplit, scheduleTypes: asked?.scheduleTypes ?? [] });
   } catch (err) {
     next(err);
   }
@@ -451,7 +467,7 @@ goalsRouter.get("/goals/performance-all", goalView, async (req, res, next) => {
     const one = self ? " and g.editor_id = $3" : "";
     const P = self ? [req.orgId, month, self] : [req.orgId, month];
     const first = String(month).slice(0, 10);
-    const [goals, actuals, loaded, capOf] = await Promise.all([
+    const [goals, actuals, loaded, capOf, shares] = await Promise.all([
       pool.query(
         `select g.editor_id, g.content_format_id, g.jc, g.jph, cf.name, cf.icon, cf.category, cf.sort_order, cf.duration_days,
                 coalesce((to_jsonb(g)->>'points')::numeric, cf.points) as points
@@ -474,6 +490,8 @@ goalsRouter.get("/goals/performance-all", goalView, async (req, res, next) => {
       ),
       loadMonth(req.orgId, first, self),
       capacityLookup(req.orgId, month),
+      // a floater's goal, pod by pod (../floater-goals.js): whose work it is, and what's done for each
+      podShares(req.orgId, month, self),
     ]);
     const actualBy = { m: new Map(), h1: new Map(), h2: new Map() };
     for (const a of actuals.rows) {
@@ -508,6 +526,13 @@ goalsRouter.get("/goals/performance-all", goalView, async (req, res, next) => {
           creditHours: t ? r1(t.filled * t.jobHours) : 0,
           counted: t ? Math.round(t.counted * 1000) / 1000 : 0,
           ownHours: t ? r1(t.own * t.jobHours) : 0,
+          // a floater's: this type's goal by pod ("Pod A 10 · 4 done"), a review taking its share
+          ...(shares[g.editor_id]?.[g.content_format_id] ? {
+            pods: shares[g.editor_id][g.content_format_id].map((p) => ({
+              podId: p.podId, name: p.name, places: p.places,
+              jobs: r1(halfOf(p.jobs, per === "m" ? null : per)), done: per === "m" ? p.done : p[per],
+            })),
+          } : {}),
         });
       }
       // approved leave (../goal-score.js rule 4), and the time that fills the
@@ -580,9 +605,10 @@ goalsRouter.get("/goals/preview", async (req, res, next) => {
     const ist = new Date(Date.now() + 330 * 60_000);
     const month = `${ist.getUTCFullYear()}-${String(ist.getUTCMonth() + 1).padStart(2, "0")}-01`;
     const cf = uuid(req.query.contentFormatId);
-    const [scores, fmt] = await Promise.all([
+    const [scores, fmt, shares] = await Promise.all([
       scoreMonthAll(req.orgId, month, editorId),
       cf ? pool.query("select name, points::float from task_content_format where id = $1 and org_id = $2", [cf, req.orgId]) : { rows: [] },
+      podShares(req.orgId, month, editorId),
     ]);
     const s = scores.get(editorId);
     const t = cf ? s?.types.find((x) => x.contentFormatId === cf) : null;
@@ -609,6 +635,13 @@ goalsRouter.get("/goals/preview", async (req, res, next) => {
         return {
           contentFormatId: x.contentFormatId, name: x.name, icon: x.icon, category: kindOf.get(x.contentFormatId),
           goal: Math.round(x.goal * 10) / 10, done, open: onBoard, need: Math.max(0, left - onBoard), points: x.points,
+          // a floater's: which pods this type is for, and what each still needs ("Pod A 6 to go")
+          ...(shares[editorId]?.[x.contentFormatId] ? {
+            pods: shares[editorId][x.contentFormatId].map((p) => ({
+              podId: p.podId, name: p.name, channelIds: p.channelIds, adTeamIds: p.adTeamIds,
+              jobs: p.jobs, done: p.done, left: Math.max(0, p.jobs - p.done),
+            })),
+          } : {}),
         };
       })
       .sort((a, b) => b.need * b.points - a.need * a.points || b.need - a.need);
@@ -686,6 +719,13 @@ const GoalsSchema = z.object({
     jc: z.number().int().min(0).nullable(),
     jph: z.number().min(0),
   })),
+  // someone in a floater pod: how much of each type is for which pod (../floater-goals.js);
+  // left out, the split stays as it was
+  split: z.array(z.object({
+    podId: z.string().uuid(),
+    contentFormatId: z.string().uuid(),
+    jobs: z.number().int().min(0),
+  })).max(500).optional(),
 });
 
 // PUT /goals — save one editor's goals for a month. A row with jc = null means
@@ -717,6 +757,15 @@ goalsRouter.put("/goals", requirePermission("edit_goals"), async (req, res, next
       const up = d.goals.find((g) => g.jc != null && headings.has(g.contentFormatId) && g.jc > (was.get(g.contentFormatId) ?? -1));
       if (up) return res.status(400).json({ error: headingError(headings.get(up.contentFormatId)) });
     }
+    // a floater's split: each type's pods add up to no more than its goal
+    if (d.split?.length) {
+      const jcOf = new Map(d.goals.map((g) => [g.contentFormatId, g.jc]));
+      const sum = new Map();
+      for (const x of d.split) sum.set(x.contentFormatId, (sum.get(x.contentFormatId) ?? 0) + x.jobs);
+      for (const [cf, n] of sum) {
+        if (n > 0 && !(jcOf.get(cf) >= n)) return res.status(400).json({ error: "A type's pods add up to more than its goal." });
+      }
+    }
     for (const g of d.goals) {
       if (g.jc == null) {
         await pool.query(
@@ -740,6 +789,10 @@ goalsRouter.put("/goals", requirePermission("edit_goals"), async (req, res, next
           [req.orgId, d.editorId, g.contentFormatId, month, g.jc, g.jph],
         );
       }
+    }
+    if (d.split) {
+      const bad = await writeSplit(pool, { orgId: req.orgId, editorId: d.editorId, month, split: d.split, userId: req.user.sub });
+      if (bad) return res.status(400).json({ error: bad });
     }
     res.json({ ok: true });
   } catch (err) {

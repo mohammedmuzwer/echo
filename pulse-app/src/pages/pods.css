@@ -125,6 +125,7 @@
 .pd-colors button{width:26px;height:26px;border-radius:8px;border:2px solid transparent;box-shadow:inset 0 0 0 2px rgba(255,255,255,.35);cursor:pointer;padding:0}
 .pd-colors button.on{border-color:var(--pp-text);box-shadow:inset 0 0 0 2px var(--pp-solid)}
 .pd-hint{margin:10px 0 0;font-size:12px}
+.pd-rules{margin:4px 0 0;padding-left:20px;display:grid;gap:6px;font-size:13px;line-height:1.45;color:var(--pp-text2,inherit)}
 .pd-ticks{display:flex;flex-wrap:wrap;gap:6px}
 .pd-ticks label{display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border:1px solid var(--pp-line);border-radius:9px;background:var(--pp-solid);font-size:12.5px;font-weight:600;cursor:pointer;user-select:none}
 .pd-ticks label:hover{border-color:color-mix(in srgb,var(--pp-ac) 50%,var(--pp-line))}
@@ -446,3 +447,8 @@
 .pd-mplink{display:inline-flex;align-items:center;gap:4px;margin-top:14px;font-size:12.5px;font-weight:700;color:var(--pp-acText);text-decoration:none}
 .pd-mplink:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.pd-mappanel,.pd-mpbody{animation-duration:.01s}}
+/* a pod's floater help (Set goals splits a floater's goals by pod), or where a floater pod's people help */
+.pd-help{margin:0 14px 6px;display:flex;flex-direction:column;gap:1px;font-size:12.5px;line-height:1.4}
+.pd-help b{font-weight:700;color:var(--pp-text)}
+.pd-help small{font-size:11.5px;color:var(--pp-text2)}
+.pd-mpsec ~ .pd-help{margin:0 0 6px 10px}

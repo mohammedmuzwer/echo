@@ -781,3 +781,5 @@ html[data-theme="dark"] .task-panel-scrim.tp2-scrim{background:rgba(0,0,0,.55)}
 .tp2-chainstep.done{border-color:transparent;background:color-mix(in srgb,#16a34a 14%,transparent);color:#15803d}
 .tp2-chainstep.now{border-color:transparent;background:color-mix(in srgb,#d97706 16%,transparent);color:#b45309}
 .tp2-chainsep{color:var(--tb-text3,#888)}
+/* a floater's type: what each of its pods still needs (Set goals splits it by pod) */
+.tp2-type-goal.pods{font-weight:600;color:var(--tb-text2)}

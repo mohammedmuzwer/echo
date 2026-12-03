@@ -79,7 +79,9 @@ export const workedOnBy = (s, editorId) => Object.keys(s.channels ?? {}).filter(
 
 // Made whole after any change: unknown pods, people and channels dropped; a
 // channel's owner, backup and crew must sit in its pod or be floaters; the owner
-// is always on the crew. A channel with no pod keeps its setup untouched.
+// is always on the crew. A channel with no pod keeps its setup untouched. A floater
+// pod holds no channels: its people take the work full pods can't fit (Set goals; the
+// user's rule, 3 Dec 2026), so a channel put in one goes back to no pod.
 export function prune(input, { people = null, channelKeys = null } = {}) {
   const s = emptyStructure();
   const podIds = new Set();
@@ -101,7 +103,7 @@ export function prune(input, { people = null, channelKeys = null } = {}) {
   const keys = channelKeys ? new Set(channelKeys) : null;
   for (const [key, c] of Object.entries(input.channels ?? {})) {
     if (!c || (keys && !keys.has(key))) continue;
-    const podId = podIds.has(c.podId) ? c.podId : null;
+    const podId = podIds.has(c.podId) && !isFloaterPod(s, c.podId) ? c.podId : null;
     const pct = Number(c.ownerPct);
     const real = (id) => (id && (!known || known.has(id)) ? id : null);
     let ownerId = real(c.ownerId), backupId = real(c.backupId);

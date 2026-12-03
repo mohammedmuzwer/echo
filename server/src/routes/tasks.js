@@ -1338,6 +1338,9 @@ tasksRouter.patch("/tasks/:id", requireEditor, requireActiveEod, async (req, res
           ...prior,
           editor_id: d.editorId !== undefined ? d.editorId : prior.editor_id,
           content_format_id: d.contentFormatId !== undefined ? d.contentFormatId : prior.content_format_id,
+          // a floater's work goes to the pod whose channel or ad brand it's on
+          channel_id: d.channelId !== undefined ? d.channelId ?? null : prior.channel_id,
+          ad_team_id: d.adTeamId !== undefined ? d.adTeamId ?? null : prior.ad_team_id,
         }, await reviewContext(req.orgId));
         push("review_stage", stages ? stages[0].key : null);
       }

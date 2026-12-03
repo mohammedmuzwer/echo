@@ -1,0 +1,23 @@
+/* Home's late notice (components/late-notice.tsx): a slim red band at the top of Home, its words
+   moving right to left. Its keyframes are named in the animation shorthand (a nameless shorthand
+   turns into none in the production build). */
+.ln-bar{display:flex;align-items:center;gap:12px;height:38px;margin:0 0 14px;padding:0 6px 0 12px;border-radius:12px;overflow:hidden;
+  border:1px solid color-mix(in srgb,var(--md-bad,#c0392b) 35%,transparent);
+  background:var(--md-badSoft,#fdecea);color:var(--md-bad,#c0392b);font-size:13px;font-weight:600}
+.ln-tag{flex:none;display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;
+  background:var(--md-bad,#c0392b);color:#fff;font-size:11.5px;font-weight:800;letter-spacing:.02em;white-space:nowrap}
+.ln-track{flex:1;min-width:0;overflow:hidden;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 24px,#000 calc(100% - 24px),transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 24px,#000 calc(100% - 24px),transparent 100%)}
+.ln-run{display:flex;width:max-content;animation:ln-run 32s linear infinite}
+.ln-run span{flex:none;padding-right:72px;white-space:nowrap}
+.ln-bar:hover .ln-run{animation-play-state:paused}
+@keyframes ln-run{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+/* no movement wanted: the words stay put and wrap */
+@media (prefers-reduced-motion:reduce){
+  .ln-bar{height:auto;min-height:38px;padding-top:7px;padding-bottom:7px}
+  .ln-track{-webkit-mask-image:none;mask-image:none}
+  .ln-run{animation:none;width:auto;display:block}
+  .ln-run span{white-space:normal;padding-right:0}
+  .ln-run span[aria-hidden]{display:none}
+}

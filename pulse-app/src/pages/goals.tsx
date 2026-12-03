@@ -13,7 +13,7 @@ import { byPosition } from "@/lib/home-role";
 import { DEFAULT_SHARES, DISCIPLINE_CRITERIA, disciplineParts, goalBreakdown, RATER_LABEL, RATER_ROLES, type ByRole, type RaterRole, type Ratings, type Shares } from "@/lib/goal-points";
 import {
   achievement, bandOf, currentPeriod, goalLines, monthName, pctText, periodBounds, periodLabel, tenths,
-  type GoalLine, type PerfRow, type Period,
+  type GoalLine, type PerfRow, type Period, type PodShare,
 } from "@/lib/goal-periods";
 import type { Editor } from "@/lib/types";
 import { PositionMark } from "@/components/position-mark";
@@ -55,6 +55,26 @@ const STAR = (on: boolean) => (
 );
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+
+// A floater's goal of a type, pod by pod (Set goals): whose work it is, which channels, and what's
+// done on them this period ("Pod A · 4 of 10 done · Doctor Farmer, Clips 1")
+function PodLine({ pods }: { pods?: PodShare[] }) {
+  if (!pods?.length) return null;
+  return (
+    <div className="gl-podline">
+      <span>Floater work</span>
+      {pods.map((p) => {
+        const more = p.places.length - 3;
+        return (
+          <span key={p.podId} className={"gl-podchip" + (p.done >= p.jobs ? " done" : "")} title={p.places.length ? `${p.name}'s channels: ${p.places.join(", ")}` : undefined}>
+            <b>{p.name}</b>{tenths(p.done)} of {tenths(p.jobs)} done
+            {p.places.length > 0 && <small>{p.places.slice(0, 3).join(", ")}{more > 0 ? ` +${more}` : ""}</small>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 function Face({ editor, size = "md" }: { editor: Pick<Editor, "name" | "image_url">; size?: "sm" | "md" | "lg" }) {
   return editor.image_url
     ? <img className={"gl-ava " + size} src={editor.image_url} alt="" />
@@ -497,6 +517,7 @@ function TeamGoals({ month, isCurrent, focusId, selfOnly, startPer, fillFirst = 
                                 </span>
                                 <span className="gl-stcell"><span className={"gl-tag " + (ok ? "good" : "bad")}>{ok ? "Achieved" : "Not achieved"}</span><TacButton t={tac} goalKey={l.id} open={tacOpen === l.id} onToggle={() => tacToggle(l.id)} /></span>
                               </div>
+                              <PodLine pods={l.pods} />
                               {tacEditor(l.id, l.name)}
                               </Fragment>
                             );
@@ -517,6 +538,7 @@ function TeamGoals({ month, isCurrent, focusId, selfOnly, startPer, fillFirst = 
                               <span className="gl-prog"><span className="gl-track sm"><span className={"gl-fill " + tone} style={{ width: `${Math.min(100, x * 100)}%` }} /></span><b className={tone}>{pctText(x)}</b></span>
                               <span className="gl-stcell"><span className={"gl-tag " + (ok ? "good" : "bad")}>{ok ? "Achieved" : "Not achieved"}</span><TacButton t={tac} goalKey={l.id} open={tacOpen === l.id} onToggle={() => tacToggle(l.id)} /></span>
                             </div>
+                            <PodLine pods={l.pods} />
                             {tacEditor(l.id, l.name)}
                             </Fragment>
                           );
