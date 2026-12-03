@@ -266,7 +266,7 @@ export function PodsPage() {
         : !data ? <div className="pp-card kh-empty">Loading…</div>
         : pod ? <PodEditor data={data} pod={pod} commit={commit} onDone={() => go({ pod: null })} />
         : view === "map" && !narrow && data.structure.pods.length > 0 ? <PodMap data={data} goalsBy={goalsBy} podGoals={podGoals} onEdit={(id) => go({ pod: id })} />
-        : <PodList data={data} goalsBy={goalsBy} commit={commit} onEdit={(id) => go({ pod: id })} onCopy={copyPrev}
+        : <PodList data={data} goalsBy={goalsBy} podGoals={podGoals} commit={commit} onEdit={(id) => go({ pod: id })} onCopy={copyPrev}
             onFresh={(d) => { version.current = d.version; setData(d); }} />}
     </section>
   );
@@ -753,8 +753,8 @@ function Checks({ checks }: { checks: Ready["checks"] }) {
   );
 }
 
-function PodList({ data, goalsBy, commit, onEdit, onCopy, onFresh }: {
-  data: Ready; goalsBy: Record<string, { total: number; good: number }>; commit: (c: (s: Structure) => void) => void;
+function PodList({ data, goalsBy, podGoals, commit, onEdit, onCopy, onFresh }: {
+  data: Ready; goalsBy: Record<string, { total: number; good: number }>; podGoals: PodGoalsResp | null; commit: (c: (s: Structure) => void) => void;
   onEdit: (id: string) => void; onCopy: () => void; onFresh: (d: Ready) => void;
 }) {
   const s = data.structure;
@@ -885,7 +885,6 @@ function PodList({ data, goalsBy, commit, onEdit, onCopy, onFresh }: {
           const hasPic = picPreview !== undefined ? !!picPreview : !!lk.pic;
           const g = goalsBy[p.id];
           const startDecor = () => setDecor({ id: p.id, emoji: lk.emoji, cover: (lk.cover ?? "glow") as Cover, color: p.color, tagline: p.description ?? "" });
-          const chatOn = !!data.chats[p.id] || leads(p.id);
           const goalsWord = g?.total ? `${g.good === g.total ? "All" : g.good} of ${g.total} on track` : "None set yet";
           // one header — a cover band in the pod's colour and pattern, its picture, its name and
           // line, and its chat and goals — then two cards: the team and the channels.
@@ -908,9 +907,8 @@ function PodList({ data, goalsBy, commit, onEdit, onCopy, onFresh }: {
                       <span className="pd-herometa">{ids.length} {ids.length === 1 ? "person" : "people"} · {keys.length} {keys.length === 1 ? "channel" : "channels"}{lead ? ` · led by ${lead.name}` : ""}</span>
                     </div>
                     <div className="pd-heroacts">
-                      {chatOn
-                        ? <button type="button" className="kh-btn pd-chatbtn" disabled={busy === p.id} onClick={() => openChat(p.id)}>{CHAT}{data.chats[p.id] ? "Pod chat" : busy === p.id ? "Making…" : "Create pod chat"}</button>
-                        : <span className="pd-chatoff">{CHAT}Pod chat: {lead ? lead.name : "your pod's lead"} can start it</span>}
+                      {/* anyone in the pod starts its chat (the first one makes it) or opens it */}
+                      <button type="button" className="kh-btn pd-chatbtn" disabled={busy === p.id} onClick={() => openChat(p.id)}>{CHAT}{data.chats[p.id] ? "Pod chat" : busy === p.id ? "Making…" : "Create pod chat"}</button>
                       <Link className={"kh-btn pd-goalsbtn" + (g?.total && g.good === g.total ? " good" : g?.total ? " some" : "")} to={`/goals-board?tab=pod&month=${data.month}&pod=${p.id}`}>
                         Pod goals<em>{goalsWord}</em>
                       </Link>
@@ -936,6 +934,32 @@ function PodList({ data, goalsBy, commit, onEdit, onCopy, onFresh }: {
                       );
                     }) : <p className="pp-faint pd-none">None yet.</p>}
                   </section>
+                  {/* the pod's goals as its Team Lead or Manager set them (Goals › Pod goals): seen, not changed, here */}
+                  {(() => {
+                    const pg = podGoals?.pods.find((x) => x.id === p.id) ?? null;
+                    const el = elapsedOf(data.month);
+                    const list = pg ? pg.goals.map((gl) => ({ gl, st: standingOf(gl, pg, el) })) : [];
+                    return (
+                      <section className="pp-card pd-hcard pd-hgoals">
+                        <div className="pd-hcardhd"><b>Pod goals</b><span>{list.length ? `${goalsWord} · set by your Team Lead or Manager` : "set by your Team Lead or Manager"}</span></div>
+                        {list.length ? (
+                          <div className="pd-hglist">
+                            {list.map(({ gl, st }) => {
+                              const k = KIND[gl.kind];
+                              return (
+                                <div key={gl.id} className={"pd-mpgoal " + st.cls}>
+                                  <div className="pd-mpgoalhd"><b>{gl.name}</b><em className={"pd-mppill " + st.cls}>{st.text}</em></div>
+                                  <div className="pd-mpgoalnum"><b>{st.month != null ? k.fmt(st.month) : "—"}</b><small>{k.rate ? `aim ${k.fmt(st.target)}${k.lower ? " or less" : ""}` : `of ${k.fmt(st.target)}`}</small></div>
+                                  <MBar pct={st.pct} cls={st.cls} />
+                                  <small className="pd-mpgoalsub">{k.short}</small>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : <p className="pp-faint pd-none">No pod goals for {monthName(data.month)} yet. Your Team Lead or Manager sets them.</p>}
+                      </section>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1184,9 +1208,9 @@ function PodList({ data, goalsBy, commit, onEdit, onCopy, onFresh }: {
                     </div>
                   ) : <div className="pd-hours"><span>Goal hours</span><b className="none">No capacity set</b></div>}
                   <div className="pd-acts">
-                    {/* its chat: open it if you're in the pod; its lead or an admin makes it */}
+                    {/* its chat: open it if you're in the pod; anyone in the pod, or an admin, makes it */}
                     {data.chats[p.id] ? (inPod(p.id) && <button type="button" className="kh-btn sm" disabled={busy === p.id} onClick={() => openChat(p.id)}>Pod chat</button>)
-                      : (leads(p.id) || data.canEdit) && <button type="button" className="kh-btn sm" disabled={busy === p.id} onClick={() => openChat(p.id)}>{busy === p.id ? "Making…" : "Create pod chat"}</button>}
+                      : (inPod(p.id) || data.canEdit) && <button type="button" className="kh-btn sm" disabled={busy === p.id} onClick={() => openChat(p.id)}>{busy === p.id ? "Making…" : "Create pod chat"}</button>}
                     {leads(p.id) && !data.canEdit && renaming?.id !== p.id && <button type="button" className="kh-btn sm" onClick={() => setRenaming({ id: p.id, name: p.name })}>Rename</button>}
                     {data.canEdit && (
                       <span className="pd-actsend">

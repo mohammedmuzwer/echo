@@ -117,7 +117,8 @@ export function PodGoals() {
   const saved = rowsOf(allGoals, pod.id);
   const rows = drafts[pod.id] ?? saved;
   const dirty = JSON.stringify(rows) !== JSON.stringify(saved);
-  const canEdit = data.canEdit, canType = pod.canType;
+  // the Team Leads and Managers set the goals and type in the numbers; the pod only sees them
+  const canEdit = data.canEdit;
   const setRows = (next: Row[]) => setDrafts((d) => ({ ...d, [pod.id]: next }));
   const patch = (i: number, p: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r)));
   const today = new Date();
@@ -212,7 +213,7 @@ export function PodGoals() {
         {canEdit && data.prevMonth && !saved.length && !dirty && (
           <button type="button" className="gl-btn" disabled={busy} onClick={copyLast}>{IC.copy}Copy {monthName(data.prevMonth.slice(0, 7))}</button>
         )}
-        <span className="gs-who">{IC.lock}{canEdit ? "Goal editors set them · the pod lead types in the numbers" : canType ? "Set by your admin · you type in the numbers" : "Set by your admin · your pod lead types in the numbers"}</span>
+        <span className="gs-who">{IC.lock}{canEdit ? "Team Leads and Managers set them and type in the numbers" : "Set by your Team Lead or Manager"}</span>
       </div>
 
       <div className="gs-wrap">
@@ -272,7 +273,7 @@ export function PodGoals() {
                 <div className="gs-row lg-r gs-th">
                   <span>Pod goal</span><span className="c">Target</span><span className="c" title="What one is worth, in ₹ (a typed-in count)">Value each</span><span className="c">Review 1</span><span className="c">Review 2</span><span className="c">Month</span><span className="r">Standing</span>
                 </div>
-                {rows.length === 0 && <div className="gl-empty lg-empty">No pod goals for {pod.name} in {monthName(month)} yet{canEdit ? " — add them below." : "."}</div>}
+                {rows.length === 0 && <div className="gl-empty lg-empty">No pod goals for {pod.name} in {monthName(month)} yet{canEdit ? " — add them below." : ". Your Team Lead or Manager sets them."}</div>}
                 {rows.map((r, i) => {
                   const s = st[i], k = KIND[r.kind], typed = r.kind === "count", fol = r.kind === "followers";
                   return (
@@ -313,13 +314,13 @@ export function PodGoals() {
                         {typed ? (
                           <>
                             <span className="c lg-cell">
-                              {canType
+                              {canEdit
                                 ? <input className="lg-in" type="number" min={0} step="any" value={r.r1} placeholder="—" aria-label={`${r.name} at Review 1`} onChange={(e) => patch(i, { r1: e.target.value })} />
                                 : <b className="lg-num">{num(r.r1) != null ? n0(num(r.r1)!) : "—"}</b>}
                               <small className={num(r.r1) != null && (num(r.r1) ?? 0) >= s.r1t && s.r1t > 0 ? "met" : ""}>of {n0(s.r1t)}</small>
                             </span>
                             <span className="c lg-cell">
-                              {canType
+                              {canEdit
                                 ? <input className="lg-in" type="number" min={0} step="any" value={r.r2} placeholder="—" aria-label={`${r.name} at Review 2`} onChange={(e) => patch(i, { r2: e.target.value })} />
                                 : <b className="lg-num">{num(r.r2) != null ? n0(num(r.r2)!) : "—"}</b>}
                               <small className={num(r.r2) != null && (num(r.r2) ?? 0) >= s.r2t && s.r2t > 0 ? "met" : ""}>of {n0(s.r2t)}</small>
@@ -394,8 +395,8 @@ export function PodGoals() {
               </div>
             </div>
             <p className="gs-hint">
-              Followers fills itself from the pod's own channels. Leads and Conversions from the pod's channels (organic) are typed in: the pod
-              lead types in what the pod reached at each Tactical meeting (Review 1's target is half the month's, Review 2 the rest), and Value
+              Followers fills itself from the pod's own channels. Leads and Conversions from the pod's channels (organic) are typed in: the Team
+              Lead or Manager types in what the pod reached at each Tactical meeting (Review 1's target is half the month's, Review 2 the rest), and Value
               each adds up its revenue. An Ads pod's goals — hook and hold rate, impressions, ad leads, cost per lead, ROAS — come from its ad
               brands, counted as Ads performance counts them for the same days. A rate (cost per lead, ROAS,
               hook, hold) is a level to reach each review. These are the pod's results; they don't change anyone's task score.
@@ -448,7 +449,7 @@ export function PodGoals() {
             )}
           </section>
 
-          {(canEdit || canType) && (
+          {canEdit && (
             <section className="gl-card gs-sum">
               <span className="gs-num"><b className="ac">{rows.length}</b><span>Pod goals</span></span>
               <span className="gs-num"><b>{onTrack}</b><span>On track</span></span>
@@ -457,7 +458,7 @@ export function PodGoals() {
               <span className="gs-acts">
                 {dirty && <button type="button" className="gl-btn" disabled={busy} onClick={() => setDrafts((d) => { const n = { ...d }; delete n[pod.id]; return n; })}>Discard</button>}
                 <button type="button" className="gl-btn pri" disabled={!dirty || busy} onClick={save} title={!dirty ? "No changes" : undefined}>
-                  {IC.check}{busy ? "Saving…" : canEdit ? `Save ${pod.name}'s goals` : "Save the numbers"}
+                  {IC.check}{busy ? "Saving…" : `Save ${pod.name}'s goals`}
                 </button>
               </span>
             </section>

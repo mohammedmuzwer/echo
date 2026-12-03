@@ -64,17 +64,19 @@ function Face({ editor, size = "md" }: { editor: Pick<Editor, "name" | "image_ur
 export function GoalsPage() {
   const { isAdmin, hasPermission, pageRule } = useWorkspaces();
   const [params, setParams] = useSearchParams();
-  // Pod goals: whoever sets the goals (every pod), and whoever sees Pods (their own pod)
-  const seesPods = hasPermission("edit_goals") || pageRule("pods", "see", true);
+  const { user } = useAuth();
+  const { editors: roster } = useEditors();
+  const myPos = (roster ?? []).find((e) => e.id === user?.editorId)?.designation?.trim().toLowerCase() ?? "";
+  // Pod goals: whoever sets the goals and the Team Leads and Managers, who set every pod's
+  // (server/src/routes/pod-goals.js), and whoever sees Pods (their own pod)
+  const setsPodGoals = myPos.includes("team lead") || myPos.includes("manager");
+  const seesPods = hasPermission("edit_goals") || setsPodGoals || pageRule("pods", "see", true);
   // Set goals is for whoever sets them; everyone else has My goals.
   const canSet = hasPermission("edit_goals");
   // Lead goals: whoever sets the goals, and the Team Leads themselves (their own)
-  const { user } = useAuth();
-  const { editors: roster } = useEditors();
-  const isTeamLead = (roster ?? []).find((e) => e.id === user?.editorId)?.designation?.trim().toLowerCase() === "team lead";
+  const isTeamLead = myPos === "team lead";
   const seesLead = canSet || isTeamLead;
   // Discipline: whoever has its permission, and the Manager, Asst. Manager and Team Leads (each rates their part)
-  const myPos = (roster ?? []).find((e) => e.id === user?.editorId)?.designation?.trim().toLowerCase() ?? "";
   const canDisc = isAdmin || hasPermission("discipline") || ["manager", "asst. manager", "assistant manager", "team lead"].includes(myPos);
   // Everyone but admins and the goal grants sees only their own goals.
   const selfOnly = !isAdmin && !hasPermission("edit_goals") && !hasPermission("discipline");

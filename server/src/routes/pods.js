@@ -298,8 +298,9 @@ podsRouter.post("/pods/copy", async (req, res, next) => {
 });
 
 // ---------------------------------------------------------------------------
-// The pod's own name and chat. Its lead (Pods: the Pod lead role) can rename it
-// and make its chat, as the admins can; the name is the pod's, so it shows the
+// The pod's own name and chat. Its lead (Pods: the Pod lead role) can rename it,
+// as the admins can; anyone in the pod can make its chat (the user's wish,
+// 1 Dec 2026), and the first one made is everyone's. The name is the pod's, so it shows the
 // same everywhere (Pods, Pod goals, Lead goals, Set goals, its chat). The chat
 // is a private Team Chat channel for the pod's people, kept in step with the
 // pod this month: its name follows the pod's, people who join the pod are added,
@@ -418,7 +419,7 @@ podsRouter.post("/pods/:id/chat", async (req, res, next) => {
       await syncPodChat(req.orgId, who.pod.id);
       return res.json({ channelId: linked.id });
     }
-    if (!who.admin && !who.lead) return res.status(403).json({ error: "Only the pod's lead and the admins can make its chat." });
+    if (!who.admin && !who.member) return res.status(403).json({ error: "Only the pod's people and the admins can make its chat." });
     const name = await freeChatName(req.orgId, chatSlug(who.pod.name));
     const members = new Set([req.user.sub, ...(await podUsers(who.pod.id))]);
     const c = await pool.connect();

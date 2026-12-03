@@ -278,6 +278,10 @@ html:not([data-theme="dark"]) .gl-stars button{color:rgba(30,20,80,.18)}
   font:inherit;text-align:left;cursor:pointer}
 .gs-person:hover{background:var(--gl-hover)}
 .gs-person.on{background:var(--gl-acSoft);border-color:color-mix(in srgb,var(--gl-ac) 35%,transparent)}
+/* the chosen person's pod mates: a lighter tint than the chosen one */
+.gs-person.mate{background:color-mix(in srgb,var(--gl-ac) 8%,transparent);border-color:color-mix(in srgb,var(--gl-ac) 32%,transparent);border-style:dashed}
+.gs-person.mate:hover{background:color-mix(in srgb,var(--gl-ac) 12%,transparent)}
+.gs-person .gs-mate{color:var(--gl-ac);font-weight:600}
 .gs-person .gl-ava.sm{width:28px;height:28px;font-size:10px}
 .gs-person>span:not(.gl-ava){flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
 .gs-person b{font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

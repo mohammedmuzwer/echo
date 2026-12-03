@@ -222,9 +222,9 @@
 .pd-heroacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .pd-heroacts .kh-btn{display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 14px;text-decoration:none}
 .pd-chatbtn{border-color:var(--pd-c);background:var(--pd-c);color:#fff}
-.pd-chatbtn:hover:not(:disabled){background:color-mix(in srgb,var(--pd-c) 86%,#000)}
-.pd-chatbtn svg,.pd-chatoff svg{width:16px;height:16px}
-.pd-chatoff{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--pp-text3)}
+/* white text on hover too (the shared button's hover colour is unreadable on the pod's colour) */
+.pd-chatbtn:hover:not(:disabled){background:color-mix(in srgb,var(--pd-c) 86%,#000);border-color:color-mix(in srgb,var(--pd-c) 86%,#000);color:#fff}
+.pd-chatbtn svg{width:16px;height:16px}
 .pd-goalsbtn{color:var(--pp-text)}
 .pd-goalsbtn em{font-style:normal;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--pp-sunk);color:var(--pp-text3)}
 .pd-goalsbtn.some em{background:color-mix(in srgb,var(--pp-warn) 14%,transparent);color:var(--pp-warn)}
@@ -238,6 +238,10 @@
 .pd-hcard .pd-person{padding:10px 16px}
 .pd-hcard .pd-pava{width:36px;height:36px;font-size:12px}
 .pd-hcard .pd-none{margin:0 16px 10px}
+/* the pod's goals: across the whole row, a tile each */
+.pd-hgoals{grid-column:1/-1}
+.pd-hglist{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:0 16px 12px}
+.pd-hglist .pd-mpgoal{margin-top:0}
 .pd-crow{display:flex;align-items:center;gap:11px;padding:10px 16px;border-top:1px solid var(--pp-line2);font-size:13px}
 .pd-cric{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:color-mix(in srgb,var(--pd-c) 14%,var(--pp-solid));color:var(--pd-c);font-size:11.5px;font-weight:800}
 .pd-crname{display:flex;align-items:center;gap:7px;flex:1;min-width:0}

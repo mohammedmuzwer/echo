@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool } from "../db.js";
 import { hasColumn } from "../schema-flags.js";
 import { requirePermission } from "../permissions.js";
+import { rowOf } from "../page-access.js";
 import { logActivity } from "../activity.js";
 import { jobCount } from "../job-count.js";
 import { summarize, resultsReady } from "../ad-results.js";
@@ -23,8 +24,10 @@ import { madeKinds } from "../pod-model.js";
 // Beside them: each person in the pod and how their own goals stand in each
 // review (Team goals' rule), and how far the pod's channels are on their brand
 // goals (jobs done of jobs needed). Nothing here changes anyone's score.
-// The goal editors (edit_goals) set them for every pod; a pod's lead (Pods: the
-// Pod lead role) types in its numbers; everyone else in the pod sees them.
+// Team Leads, Asst. Managers and Managers (by their position, Team › Roster) set
+// them for every pod, targets and typed-in numbers alike, as do the goal editors
+// (edit_goals) and the Super Admin; the pod itself only sees them (the user's rule,
+// 1 Dec 2026 — before, a pod's lead typed in its numbers).
 //   GET  /pod-goals?month=YYYY-MM
 //   PUT  /pod-goals        { month, podId, goals: [{ id?, name, kind, target, value?, r1Actual?, r2Actual? }] }
 //   POST /pod-goals/copy   { month, podId } — last month's goals of the pod with the same name, without the numbers
@@ -57,6 +60,17 @@ function mayEditGoals(req) {
     const res = { status: () => ({ json: () => resolve(false) }) };
     requirePermission("edit_goals", { mode: "change" })(req, res, (err) => (err ? reject(err) : resolve(true)));
   });
+}
+// May the caller set pod goals? Whoever may set goals, or a Team Lead, Asst. Manager or
+// Manager by position, whatever Page access says.
+const SETTERS = new Set(["manager", "asstManager", "teamLead"]);
+async function maySetPodGoals(req) {
+  if (await mayEditGoals(req)) return true;
+  const { rows } = await pool.query(
+    "select e.designation from app_user u join editor e on e.id = u.editor_id where u.id = $1 and u.active and e.active",
+    [req.user.sub],
+  );
+  return !!rows.length && SETTERS.has(rowOf(rows[0].designation, false));
 }
 async function callerEditor(req) {
   const { rows } = await pool.query("select editor_id from app_user where id = $1", [req.user.sub]);
@@ -148,8 +162,8 @@ podGoalsRouter.get("/pod-goals", async (req, res, next) => {
   if (!month) return res.status(400).json({ error: "That month couldn't be read." });
   try {
     if (!(await ready())) return res.json({ ready: false, month, error: NEEDS_DB });
-    const [canEdit, me, all] = await Promise.all([mayEditGoals(req), callerEditor(req), podsOf(req.orgId, month)]);
-    // the goal editors see every pod; anyone else, their own
+    const [canEdit, me, all] = await Promise.all([maySetPodGoals(req), callerEditor(req), podsOf(req.orgId, month)]);
+    // whoever sets them sees every pod; anyone else, their own
     const pods = canEdit ? all : all.filter((p) => me && p.memberIds.includes(me));
     const base = { ready: true, month, prevMonth: prevMonth(month), canEdit, me, inPods: all.length };
     if (!pods.length) return res.json({ ...base, pods: [] });
@@ -186,7 +200,8 @@ async function withGoals(orgId, month, pods, { canEdit = false, me = null, effor
       const ids = new Set(p.channels.map((c) => c.id));
       return {
         ...p,
-        canType: canEdit || (!!me && p.leadIds.includes(me)),
+        // the numbers are typed in by whoever sets the goals, not by the pod
+        canType: canEdit,
         goals: goals.filter((g) => g.podId === p.id),
         followers: followers[i],
         ads: wantAds ? { r1: adNumbers(r1Ads.rows, ids), r2: adNumbers(r2Ads.rows, ids), month: adNumbers(mAds.rows, ids), tracker: mAds.tracker } : null,
@@ -242,22 +257,14 @@ podGoalsRouter.put("/pod-goals", async (req, res, next) => {
   const client = await pool.connect();
   try {
     if (!(await ready())) return res.status(409).json({ error: NEEDS_DB });
-    const [canEdit, me, pods] = await Promise.all([mayEditGoals(req), callerEditor(req), podsOf(req.orgId, month)]);
+    const [canEdit, pods] = await Promise.all([maySetPodGoals(req), podsOf(req.orgId, month)]);
     const pod = pods.find((p) => p.id === podId);
     if (!pod) return res.status(404).json({ error: "That pod isn't in this month's Pods." });
-    if (!canEdit && !(me && pod.leadIds.includes(me))) return res.status(403).json({ error: "Only the pod's lead and whoever sets the goals can change these." });
+    if (!canEdit) return res.status(403).json({ error: "Pod goals and their numbers are set by the Team Leads and Managers." });
     await client.query("begin");
     const { rows: have } = await client.query(`${GOAL_SELECT} where org_id = $1 and pod_id = $2 for update`, [req.orgId, podId]);
     const haveBy = new Map(have.map((h) => [h.id, h]));
     if (goals.some((g) => g.id && !haveBy.has(g.id))) { await client.query("rollback"); return res.status(400).json({ error: "That pod goal wasn't found — reload and try again." }); }
-    // the pod's lead types in the numbers; the goals and targets are the goal editors'
-    if (!canEdit) {
-      const same = goals.length === have.length && goals.every((g) => {
-        const h = g.id && haveBy.get(g.id);
-        return h && h.name === g.name && h.kind === g.kind && Number(h.target) === g.target && (g.value === undefined || (h.value ?? null) === (g.value ?? null));
-      });
-      if (!same) { await client.query("rollback"); return res.status(403).json({ error: "You can type in the numbers; whoever sets the goals sets the pod goals and targets." }); }
-    }
     const keep = new Set(goals.filter((g) => g.id).map((g) => g.id));
     for (const h of have) if (!keep.has(h.id)) await client.query("delete from pod_goal where id = $1", [h.id]);
     let i = 0;
@@ -300,7 +307,7 @@ podGoalsRouter.post("/pod-goals/copy", async (req, res, next) => {
   if (!month || !podId) return res.status(400).json({ error: "Say which month and which pod." });
   try {
     if (!(await ready())) return res.status(409).json({ error: NEEDS_DB });
-    if (!(await mayEditGoals(req))) return res.status(403).json({ error: "Only whoever sets the goals can copy them." });
+    if (!(await maySetPodGoals(req))) return res.status(403).json({ error: "Only the Team Leads and Managers can copy pod goals." });
     const { rows: [pod] } = await pool.query("select id, name from pod where id = $1 and org_id = $2 and month = $3", [podId, req.orgId, month]);
     if (!pod) return res.status(404).json({ error: "That pod isn't in this month's Pods." });
     const { rows: has } = await pool.query("select 1 from pod_goal where pod_id = $1 limit 1", [podId]);

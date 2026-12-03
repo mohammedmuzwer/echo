@@ -264,6 +264,7 @@ export function SetGoals() {
   // Settings › Tasks & time › Who does what: only the types of the kinds of work they do,
   // and any type they already have jobs on (saved or typed; a 0 isn't a goal). "Show them" brings the rest.
   const { kinds, podName, podKinds } = kindsFor(sel);
+  const selPod = podOf[sel.id]?.id ?? null;
   // their channels and ad brands (Pods); none when they're in no pod
   const chan = chanOf[sel.id] ?? null;
   const fits = fitsFor(sel);
@@ -359,12 +360,15 @@ export function SetGoals() {
               const pc = calc(data[p.id], drafts[p.id] ?? draftOf(data[p.id]));
               const pb = bandOf(pc);
               const on = p.id === sel.id;
+              // the chosen person's pod mates this month (Pods), lightly tinted so they're easy to find
+              const mate = !on && !!selPod && podOf[p.id]?.id === selPod;
               return (
-                <button key={p.id} type="button" className={"gs-person" + (on ? " on" : "")} aria-pressed={on} onClick={() => setSelId(p.id)}>
+                <button key={p.id} type="button" className={"gs-person" + (on ? " on" : "") + (mate ? " mate" : "")} aria-pressed={on} onClick={() => setSelId(p.id)}
+                  title={mate ? `In ${podOf[p.id].name} with ${first}` : undefined}>
                   <Face editor={p} size="sm" />
                   <span>
                     <b>{p.name}<PositionMark designation={p.designation} /></b>
-                    <small>{unsaved.includes(p.id) ? "Unsaved · " : ""}{!countsInTaskScore(p) ? "Exempt · clear their goals · " : ""}{fmtHours(pc.plan)} of {fmtHours(pc.capH)}</small>
+                    <small>{mate && <span className="gs-mate">Same pod · </span>}{unsaved.includes(p.id) ? "Unsaved · " : ""}{!countsInTaskScore(p) ? "Exempt · clear their goals · " : ""}{fmtHours(pc.plan)} of {fmtHours(pc.capH)}</small>
                     {outsideOf(p) > 0 && <small className="gs-outtag">{outsideOf(p)} goal{outsideOf(p) === 1 ? "" : "s"} to fix</small>}
                   </span>
                   <em className={"gs-u " + pb.cls}>{Math.floor(pc.util * 100)}%</em>
@@ -383,7 +387,7 @@ export function SetGoals() {
               <Face editor={sel} />
               <span>
                 <b>{sel.name}<PositionMark designation={sel.designation} size={15} /></b>
-                <small>{sel.designation || "Team member"} · {monthName(month)} capacity</small>
+                <small>{sel.designation || "Team member"}{podName ? ` · ${podName}` : ""} · {monthName(month)} capacity</small>
               </span>
               <Link to="/settings" className="gs-cal">{IC.cal}Work calendar</Link>
             </div>
