@@ -73,12 +73,16 @@ check("a pod may hold any number of channels (no one-per-person limit since 30 N
   const r = validate({ struct: prune(s), people, channels: ch });
   assert.ok(!r.errors.some((x) => x.ref === "p1" && /channels/.test(x.msg)), r.errors.map((x) => x.msg).join(" | "));
 });
-check("a floater pod holds no channels: one put in it goes back to no pod (3 Dec 2026)", () => {
+check("a floater pod may hold channels of its own (4 Dec 2026), run by its own people", () => {
   const s = base();
-  s.channels["c:b2"].podId = "pf";
+  s.channels["c:b2"] = { podId: "pf", ownerId: "m5", backupId: "m1", crew: ["m5", "m4"] };
   const p = prune(s);
-  assert.equal(p.channels["c:b2"].podId, null);
+  assert.equal(p.channels["c:b2"].podId, "pf");
+  assert.equal(p.channels["c:b2"].ownerId, "m5");
+  assert.equal(p.channels["c:b2"].backupId, null); // Pod A's Rahul isn't in it
+  assert.deepEqual(p.channels["c:b2"].crew, ["m5"]);
   assert.equal(p.channels["c:b1"].podId, "p1"); // the others stay where they are
+  assert.equal(belongs(p, "p2", "m5"), true); // and its people still help the other pods
 });
 check("a floater may own and work on a channel in another pod", () => {
   const s = prune(base());
@@ -133,11 +137,13 @@ check("unknown people, channels and roles are dropped", () => {
   assert.deepEqual(p.members.m1.roles, ["lead", "owner"]);
   assert.equal(p.channels["c:zz"], undefined);
 });
-check("a pod with no lead is a warning, a floater pod isn't", () => {
+check("a pod with no lead is a warning, a floater pod isn't till it holds a channel", () => {
   const s = base(); s.members.m1.roles = ["owner"];
   const w = validate({ struct: prune(s), people, channels }).warnings;
   assert.ok(w.some((x) => x.code === "no-pod-lead" && x.ref === "p1"));
   assert.ok(!w.some((x) => x.code === "no-pod-lead" && x.ref === "pf"));
+  s.channels["c:b2"] = { podId: "pf", ownerId: "m5", crew: ["m5"] };
+  assert.ok(validate({ struct: prune(s), people, channels }).warnings.some((x) => x.code === "no-pod-lead" && x.ref === "pf"));
 });
 check("a pod with no senior is a warning", () => {
   const ppl = people.map((p) => (p.id === "m4" ? { ...p, senior: false } : p));

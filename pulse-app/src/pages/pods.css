@@ -452,3 +452,126 @@
 .pd-help b{font-weight:700;color:var(--pp-text)}
 .pd-help small{font-size:11.5px;color:var(--pp-text2)}
 .pd-mpsec ~ .pd-help{margin:0 0 6px 10px}
+
+/* Pods › Table (pods-seats.tsx): the office floor plan, who sits where. The furniture keeps its
+   own colours (wood, teal chairs) in both themes; the floor and the side panel follow the tokens. */
+.os{--os-floor:#f6f3fc;display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:14px;align-items:start}
+html[data-theme="dark"] .os{--os-floor:rgba(255,255,255,.035)}
+.os-side{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;padding:14px 16px}
+.os-sidehd{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.os-sidehd b{font-size:15px;font-weight:800}
+.os-sidehd small{font-size:12px;font-weight:600;color:var(--pp-text3)}
+.os-help{margin:0;font-size:12.5px;line-height:1.45;color:var(--pp-text2)}
+.os-pods{display:flex;flex-direction:column;gap:5px}
+.os-pod{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--pp-line);border-radius:11px;
+  background:var(--pp-solid);color:var(--pp-text);font:700 13px 'Plus Jakarta Sans',sans-serif;text-align:left;cursor:pointer}
+.os-pod i{flex:none;width:10px;height:10px;border-radius:4px;background:var(--pd-c)}
+.os-pod i.all{background:conic-gradient(#2f6b4f 0 25%,#1f6f8b 0 50%,#a36a00 0 75%,#b8520f 0)}
+.os-pod span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.os-pod small{flex:none;font-size:11px;font-weight:600;color:var(--pp-text3)}
+.os-pod:hover{border-color:color-mix(in srgb,var(--pd-c,var(--pp-ac)) 45%,var(--pp-line))}
+.os-pod.on{border-color:var(--pd-c,var(--pp-ac));background:color-mix(in srgb,var(--pd-c,var(--pp-ac)) 12%,var(--pp-solid));box-shadow:inset 0 0 0 1px var(--pd-c,var(--pp-ac))}
+.os-pod:focus-visible{outline:2px solid var(--pp-ac);outline-offset:2px}
+.os-sub{display:flex;align-items:center;gap:6px;margin:4px 0 0;font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--pp-text3)}
+.os-sub i{flex:none;width:8px;height:8px;border-radius:3px;background:var(--pd-c)}
+.os-list{display:flex;flex-direction:column;gap:6px;max-height:260px;margin:0;padding:0;overflow:auto;list-style:none}
+.os-list li{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;font-weight:700}
+.os-list li small{margin-left:auto;padding-left:6px;font-size:11.5px;font-weight:600;color:var(--pp-text3);white-space:nowrap}
+
+/* a face: photo or initials, ringed in the pod's colour */
+.os-face{display:grid;place-items:center;width:100%;height:100%;box-sizing:border-box;overflow:hidden;border:3px solid var(--pd-c,var(--pp-text3));border-radius:50%;
+  background:color-mix(in srgb,var(--pd-c,#888) 18%,var(--pp-solid));color:var(--pd-c,var(--pp-text2));font-size:clamp(11px,1.5vw,15px);font-weight:800}
+.os-face img{width:100%;height:100%;object-fit:cover}
+.os-face.sm{flex:none;width:26px;height:26px;border-width:2px;font-size:10px}
+
+/* the floor: the furniture (an SVG in a 940 × 1590 space), faces and name cards laid over it in % */
+.os-floor{display:flex;justify-content:center;padding:18px;background:var(--os-floor)}
+.os-plan{position:relative;width:100%;max-width:560px;aspect-ratio:940/1590}
+.os-plan svg{position:absolute;inset:0;display:block;width:100%;height:100%}
+.os-table{transition:opacity .25s ease}
+.os.focusing .os-table:not(.lit){opacity:.45}
+.os-spot{display:contents}
+.os-seat{position:absolute;z-index:2;width:9.6%;aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;
+  transform:translate(-50%,-50%);transition:opacity .25s ease,filter .25s ease,transform .2s ease}
+.os-seat:hover{transform:translate(-50%,-50%) scale(1.07)}
+.os-seat:focus-visible{outline:3px solid var(--pp-ac);outline-offset:3px}
+.os-seat .os-face{box-shadow:0 4px 12px -4px rgba(10,30,50,.55)}
+.os-seat.in .os-face{box-shadow:0 0 0 4px color-mix(in srgb,var(--pd-c) 38%,transparent),0 6px 16px -4px rgba(10,30,50,.55)}
+.os-seat.empty{width:7.4%;border:2px dashed rgba(255,255,255,.75)}
+.os-seat.empty:hover{background:rgba(255,255,255,.14)}
+.os-plus{display:grid;place-items:center;width:100%;height:100%;color:#fff;font-size:clamp(15px,1.9vw,21px);font-weight:700;opacity:.9}
+/* the name card on the laptop in front of each chair */
+.os-card{position:absolute;z-index:1;display:inline-flex;align-items:center;gap:5px;max-width:25%;box-sizing:border-box;padding:3px 8px;border-radius:999px;
+  background:#fff;color:#1d1b26;font-size:11px;font-weight:800;line-height:1.3;box-shadow:0 2px 6px rgba(60,30,10,.2);
+  transform:translate(-50%,-50%);pointer-events:none;transition:opacity .25s ease,filter .25s ease}
+.os-card i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--pd-c)}
+.os-card span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.os.focusing .os-seat:not(.in),.os.focusing .os-card:not(.in){opacity:.28;filter:grayscale(.7)}
+
+/* who sits in a chair: the picker */
+.os-pick{width:440px;max-width:calc(100vw - 32px)}
+.os-picklist{display:flex;flex-direction:column;gap:2px;max-height:min(52vh,420px);margin:10px 0;overflow:auto}
+.os-picklist .os-sub{margin:10px 0 4px}
+.os-pickrow{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border:0;border-radius:10px;background:transparent;color:inherit;
+  font:700 13.5px 'Plus Jakarta Sans',sans-serif;text-align:left;cursor:pointer}
+.os-pickrow:hover,.os-pickrow:focus-visible{background:var(--pp-sunk2);outline:none}
+.os-pickrow.here{background:color-mix(in srgb,var(--pp-ac) 11%,transparent)}
+.os-pickrow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.os-pickrow small{flex:none;font-size:11.5px;font-weight:600;color:var(--pp-text3)}
+.os-pickfoot{display:flex;align-items:center;gap:8px}
+
+@media (max-width:760px){
+  .os{grid-template-columns:minmax(0,1fr)}
+  .os-side{position:static}
+  .os-pods{flex-direction:row;flex-wrap:wrap}
+  .os-pod{width:auto}
+  .os-pod small{display:none}
+  .os-floor{padding:12px}
+  .os-plan{max-width:none}
+  .os-card{padding:2px 6px;font-size:10px}
+}
+@media (prefers-reduced-motion:reduce){.os-table,.os-seat,.os-card{transition:none}}
+
+/* Pods › Table, a pod up close: the pod list steps aside, the floor glides and grows onto its
+   tables (pods-seats.tsx animates the glide), its details come in beside it */
+.os{--pd-social:oklch(0.6 0.12 205);--pd-ads:oklch(0.68 0.16 58);--pd-ease:cubic-bezier(.22,.9,.24,1)}
+.os.zoomed{grid-template-columns:minmax(0,1fr)}
+.os.zoomed .os-floor{display:block}
+.os-floor{overflow:hidden}
+.os-plan,.os-zoom{transform-origin:0 0}
+.os-plan{animation:os-fade .35s ease both}
+.os-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin:-4px 0 14px;font-size:13px;min-width:0}
+.os-crumbs>button:first-child{padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--pp-acText);font:inherit;font-weight:700;cursor:pointer}
+.os-crumbs>button:first-child:hover{background:var(--pp-sunk2)}
+.os-crumbs .sep{color:var(--pp-text3)}
+.os-crumbs b{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:800}
+.os-crumbs b::before{content:"";width:10px;height:10px;border-radius:4px;background:var(--pd-c)}
+.os-hop{display:flex;flex-wrap:wrap;gap:5px}
+.os-hop button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--pp-line);border-radius:99px;background:var(--pp-solid);
+  color:var(--pp-text2);font:700 12px 'Plus Jakarta Sans',sans-serif;cursor:pointer}
+.os-hop button i{width:8px;height:8px;border-radius:50%;background:var(--pd-c)}
+.os-hop button:hover{border-color:var(--pd-c);color:var(--pp-text)}
+.os-hop button.on{border-color:var(--pd-c);background:color-mix(in srgb,var(--pd-c) 13%,var(--pp-solid));color:var(--pp-text);cursor:default}
+.os-close{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--pp-line);border-radius:10px;background:var(--pp-solid);color:var(--pp-text3);cursor:pointer}
+.os-close:hover{color:var(--pp-text)}
+.os-focus{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,400px);gap:18px;align-items:start}
+.os-zoom{position:relative;width:100%;margin:0 auto;overflow:hidden;border-radius:20px;background:var(--os-floor);
+  box-shadow:inset 0 0 0 1px var(--pp-line2)}
+.os-stage{position:absolute}
+.os-nobody{position:absolute;left:50%;top:50%;margin:0;padding:8px 14px;border-radius:12px;background:var(--pp-solid);color:var(--pp-text2);font-size:13px;font-weight:700;
+  transform:translate(-50%,-50%);box-shadow:var(--pp-sh1)}
+.os.zoomed .os-card{padding:4px 11px;font-size:13px}
+.os.zoomed .os-card i{width:8px;height:8px}
+.os-seat.hot{animation:os-pulse 1.1s ease-in-out infinite}
+.os-card.hot{box-shadow:0 0 0 3px var(--pd-c),0 2px 6px rgba(60,30,10,.2)}
+.os-brief{box-sizing:border-box;min-width:0;padding:16px;border:1px solid var(--pp-line);border-radius:18px;background:var(--pp-solid);
+  animation:os-in .45s var(--pd-ease) .12s both}
+.os-brief .pd-mptile{text-decoration:none}
+.os-brieffoot{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--pp-line2)}
+.os-brieffoot .kh-btn{text-decoration:none}
+@keyframes os-in{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+@keyframes os-fade{from{opacity:.4}to{opacity:1}}
+@keyframes os-pulse{0%,100%{transform:translate(-50%,-50%) scale(1.06)}50%{transform:translate(-50%,-50%) scale(1.16)}}
+@media (max-width:1100px){.os-focus{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:760px){.os-hop{display:none}.os-rest{display:none}}
+@media (prefers-reduced-motion:reduce){.os-plan,.os-brief,.os-seat.hot{animation:none}}

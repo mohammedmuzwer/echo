@@ -11,15 +11,15 @@ import { jobCount } from "./job-count.js";
 
 export const floaterGoalsReady = () => hasColumn("floater_goal", "jobs");
 
-// the month's pods that hold channels (not floater pods): id → { id, name, sortOrder,
-// channelIds, adTeamIds, places: their names in order }
+// the month's pods that hold channels (a floater pod too, when it holds its own: the user's
+// call, 4 Dec 2026): id → { id, name, sortOrder, channelIds, adTeamIds, places: their names in order }
 export async function podPlaces(orgId, month) {
   const { rows } = await pool.query(
     `select p.id, p.name, p.sort_order, pc.channel_id, pc.ad_team_id, coalesce(w.name, t.name) as place
        from pod p
        join pod_channel pc on pc.pod_id = p.id and pc.month = p.month
        left join workspace w on w.id = pc.channel_id left join ad_team t on t.id = pc.ad_team_id
-      where p.org_id = $1 and p.month = $2 and p.kind <> 'floater'
+      where p.org_id = $1 and p.month = $2
       order by p.sort_order, p.name, coalesce(w.name, t.name)`,
     [orgId, month],
   );
@@ -61,7 +61,7 @@ export async function isFloaterIn(orgId, month, editorId) {
 
 // Replace a floater's split for the month (Set goals' save). split: [{ podId, contentFormatId, jobs }];
 // returns an error to show, or null. Only for someone in a floater pod, and only this month's
-// pods that hold channels. c: the pool, or a client in the caller's transaction.
+// pods that hold channels (their own floater pod's too, when it holds some). c: the pool, or a client in the caller's transaction.
 export async function writeSplit(c, { orgId, editorId, month, split, userId }) {
   if (!(await floaterGoalsReady())) return split.length ? "Splitting by pod needs a database update first." : null;
   const keep = split.filter((s) => s.jobs > 0);

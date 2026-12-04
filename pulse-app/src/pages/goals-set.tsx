@@ -125,8 +125,8 @@ export function SetGoals() {
   const [chanOf, setChanOf] = useState<Record<string, Chan>>({});
   // what each pod's own channels need together, so its people together aren't given past it
   const [podNeed, setPodNeed] = useState<Record<string, Need>>({});
-  // the pods holding channels, in order (floater pods hold none), for the floaters
-  const [podList, setPodList] = useState<{ id: string; name: string }[]>([]);
+  // the pods holding channels, in order, for the floaters (a floater pod too, when it holds its own)
+  const [podList, setPodList] = useState<{ id: string; name: string; floater?: boolean }[]>([]);
   // each floater's saved goals by pod, and what's typed of them (null: the database can't hold them yet)
   const [savedSplit, setSavedSplit] = useState<Record<string, Split> | null>(null);
   const [splitDrafts, setSplitDrafts] = useState<Record<string, Split>>({});
@@ -373,6 +373,11 @@ export function SetGoals() {
   const { kinds, podName, podKinds } = kindsFor(sel);
   const selPod = podOf[sel.id]?.id ?? null;
   const selFloat = isFloater(sel);
+  // a floater's pods, their own floater pod first when it holds channels of its own (the user's
+  // call, 4 Dec 2026): that's their own work, the rest is help for the full pods
+  const ownPod = selFloat ? podsInfo.find((pd) => pd.id === selPod) ?? null : null;
+  const floatPods = ownPod ? [ownPod, ...podsInfo.filter((pd) => pd !== ownPod)] : podsInfo;
+  const podLabel = (pd: { id: string; name: string }) => (pd.id === ownPod?.id ? `${pd.name} (own)` : pd.name);
   // their channels and ad brands (Pods); none when they're in no pod, and a floater's come from the full pods
   const chan = selFloat ? null : chanOf[sel.id] ?? null;
   const fits = fitsFor(sel);
@@ -396,7 +401,7 @@ export function SetGoals() {
   const shownRows = showAll ? c.rows : c.rows.filter((x) => keep.has(x.r.contentFormatId));
   const kindWords = (kinds && kinds.length ? andList(kinds.map((k) => CAT[k] ?? k)) : "no goal work") + (podKinds ? ` (${podName})` : "");
   // "does Social, Service and Project (Pod A) and works on Doctor Farmer"
-  const doesWords = [kinds ? `does ${kindWords}` : "", chan ? `works on ${andList(chan.names)}` : "", selFloat ? "takes what full pods still need" : ""].filter(Boolean).join(" and ");
+  const doesWords = [kinds ? `does ${kindWords}` : "", chan ? `works on ${andList(chan.names)}` : "", ownPod ? `works on ${ownPod.name}'s own channels` : "", selFloat ? "takes what full pods still need" : ""].filter(Boolean).join(" and ");
 
   async function save() {
     if (!dirty) return;
@@ -530,13 +535,13 @@ export function SetGoals() {
             </div>
             {selFloat && podsInfo.length > 0 && (
               <div className="gs-float">
-                <p><b>{first} is a floater.</b> A pod's leftover can go to {first} once everyone in that pod is at {FULL * 100}% or more of their hours. Past {FULL * 100}% it's your choice: give that pod's people more, or share it with {first}.
+                <p><b>{first} is a floater.</b> {ownPod ? `${ownPod.name}, ${first}'s own pod, has channels of its own: that work is ${first}'s and the other floaters' in it. ` : ""}A pod's leftover can go to {first} once everyone in that pod is at {FULL * 100}% or more of their hours. Past {FULL * 100}% it's your choice: give that pod's people more, or share it with {first}.
                   {splitReady && ` Give each type's jobs pod by pod, so ${first} knows whose work it is.`}</p>
                 <ul>
-                  {podsInfo.map((pd) => (
+                  {floatPods.map((pd) => (
                     <li key={pd.id} className={pd.full ? "full" : ""}>
-                      <b>{pd.name}</b>
-                      <span>{pd.full ? (pd.ppl.length ? "Full · all at 90% or more · a floater can take its leftover" : "Nobody in it · a floater can take its work") : `Not full · ${andList(pd.room.map(pct))}`}</span>
+                      <b>{podLabel(pd)}</b>
+                      <span>{pd === ownPod ? `${first}'s own channels` : pd.floater ? "A floater pod's own channels · its floaters do this work" : pd.full ? (pd.ppl.length ? "Full · all at 90% or more · a floater can take its leftover" : "Nobody in it · a floater can take its work") : `Not full · ${andList(pd.room.map(pct))}`}</span>
                     </li>
                   ))}
                 </ul>
@@ -580,12 +585,12 @@ export function SetGoals() {
                         // a floater: what each pod still needs past its own people's goals, and what
                         // the floaters are given of the full pods' share
                         if (selFloat && perBrand(x.r) && podsInfo.length) {
-                          const parts = podsInfo.map((pd) => ({ pd, left: needIds.reduce((t, i) => t + leftOf(pd, i), 0) })).filter((o) => o.left > 0);
+                          const parts = floatPods.map((pd) => ({ pd, left: needIds.reduce((t, i) => t + leftOf(pd, i), 0) })).filter((o) => o.left > 0);
                           const given = needIds.reduce((t, i) => t + floatGiven(i), 0);
                           if (!parts.length && !given) return null;
                           const fullLeft = parts.filter((o) => o.pd.full).reduce((t, o) => t + o.left, 0);
                           const g = giveWords(fullLeft, given);
-                          const where = parts.map((o) => `${o.pd.name} ${o.left}${o.pd.full ? "" : " (not full)"}`).join(" · ");
+                          const where = parts.map((o) => `${podLabel(o.pd)} ${o.left}${o.pd.full ? "" : " (not full)"}`).join(" · ");
                           return (
                             <small className={"gs-need wrap " + (!fullLeft && !given ? "" : g.cls === "over" ? "bad" : g.cls)}
                               title="From Goals › Brand goals: what each pod's channels still need past its own people's goals. Floaters can take a pod's leftover once everyone in it is at 90% or more of their hours.">
@@ -623,7 +628,7 @@ export function SetGoals() {
                         // a floater: their jobs of it pod by pod, so they know whose work it is. The full
                         // pods with some left over, and any pod they already have a share for
                         const cf = x.r.contentFormatId;
-                        const shown = podsInfo.filter((pd) => podJobs(sel, cf, pd.id) > 0 || (pd.full && leftOf(pd, cf) > 0));
+                        const shown = floatPods.filter((pd) => podJobs(sel, cf, pd.id) > 0 || (pd.full && leftOf(pd, cf) > 0));
                         const inPods = splitSum(sel, cf), loose = x.jobs - inPods;
                         if (!shown.length && loose <= 0) return null;
                         return (
@@ -634,8 +639,8 @@ export function SetGoals() {
                                   // what that pod still needs past its own people and the other floaters
                                   const room = Math.max(0, leftOf(pd, cf) - (floatSplit(pd.id, cf) - podJobs(sel, cf, pd.id)));
                                   return (
-                                    <label key={pd.id} className={pd.full ? "" : "notfull"} title={`${pd.name}'s channels still need ${room} of it past its own people's goals${pd.full ? "" : `. Not full yet: ${andList(pd.room.map(pct))}`}`}>
-                                      <span>{pd.name}</span>
+                                    <label key={pd.id} className={(pd.full ? "" : "notfull") + (pd === ownPod ? " own" : "")} title={pd === ownPod ? `${pd.name}'s own channels still need ${room} of it past the other floaters' share` : `${pd.name}'s channels still need ${room} of it past its own people's goals${pd.full ? "" : `. Not full yet: ${andList(pd.room.map(pct))}`}`}>
+                                      <span>{podLabel(pd)}</span>
                                       <input type="number" min={0} step={1} placeholder="—" aria-label={`${x.r.name} for ${pd.name}`}
                                         value={splitOf(sel.id)[splitKey(cf, pd.id)] ?? ""} onChange={(e) => setPodJobs(cf, pd.id, e.target.value)} />
                                       <small>of {room}</small>
@@ -696,6 +701,7 @@ export function SetGoals() {
               the target across the two reviews. The green and orange line comes from Brand goals: for someone in a pod, what their own
               channels need of it and what the people on those channels are given; for someone in no pod, every brand that needs it and what the whole team is given.
               A floater gets what a pod still needs past its own people's goals, once everyone in that pod is at 90% or more; give it pod by pod, and their Jobs are the pods added up.
+              When their floater pod has channels of its own, it comes first, marked (own).
               A type with sub-types is only a heading: open it and give the jobs to its sub-types.
             </p>
           </section>

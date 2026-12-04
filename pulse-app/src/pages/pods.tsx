@@ -10,6 +10,7 @@ import { artFor } from "@/lib/pod-art";
 import "./pipeline.css";
 import "./knowledge.css";
 import "./pods.css";
+import { OfficeSeats, seatLabelOf } from "./pods-seats";
 
 // Pods (server/src/routes/pods.js, rules in server/src/pod-model.js): Team
 // Metrix's Structure inside Echo. How the team is organised, one structure per
@@ -42,6 +43,8 @@ type Data = {
   // the floaters helping each pod this month (Set goals splits their goals by pod): pod id → each
   // floater's types, their share for this pod and what's done on its channels
   floaterHelp?: Record<string, Help[]>;
+  // who sits in which chair in the office (Pods › Table): seat id → person; null: not ready
+  seating?: Record<string, string> | null;
 };
 type Help = { editorId: string; types: { contentFormatId: string; name: string; jobs: number; done: number }[] };
 type Cover = "glow" | "waves" | "dots" | "stripes" | "plain";
@@ -126,9 +129,10 @@ export function PodsPage() {
   const current = useRef<Ready | null>(null);
   const setData = useCallback((d: Ready | null) => { current.current = d; setShown(d); }, []);
   const [notReady, setNotReady] = useState(false);
-  // Map (the floating pods) or Cards, remembered in this browser; a phone-width screen gets the cards
-  const [view, setViewRaw] = useState<"map" | "cards">(() => { try { return localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "map"; } catch { return "map"; } });
-  const setView = (v: "map" | "cards") => { setViewRaw(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* fine */ } };
+  // Map (the floating pods), Cards or Table (who sits where), remembered in this browser; a
+  // phone-width screen gets the cards in place of the map
+  const [view, setViewRaw] = useState<View>(() => { try { const v = localStorage.getItem(VIEW_KEY); return v === "cards" || v === "table" ? v : "map"; } catch { return "map"; } });
+  const setView = (v: View) => { setViewRaw(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* fine */ } };
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.innerWidth < 760);
   useEffect(() => {
     const on = () => setNarrow(window.innerWidth < 760);
@@ -157,7 +161,7 @@ export function PodsPage() {
   // someone else changed this month's pods: show it (not while ours are still saving)
   const { subscribe } = useChat();
   useEffect(() => subscribe((e) => {
-    if ((e.type === "pods-update" && e.month === month) || e.type === "resync") { if (!pending.current) load(); }
+    if ((e.type === "pods-update" && e.month === month) || e.type === "seats-update" || e.type === "resync") { if (!pending.current) load(); }
   }), [subscribe, load, month]);
 
   // each pod's goals (Goals › Pod goals), as far as this person sees them: how many are on track
@@ -207,6 +211,25 @@ export function PodsPage() {
     });
   }
 
+  // Someone sat in a chair (or it was emptied): shown at once, then saved; they leave any other chair
+  async function seat(seatId: string, editorId: string | null) {
+    const cur = current.current;
+    if (!cur) return;
+    const next = Object.fromEntries(Object.entries(cur.seating ?? {}).filter(([k, id]) => k !== seatId && id !== editorId));
+    if (editorId) next[seatId] = editorId;
+    setData({ ...cur, seating: next });
+    pending.current++;
+    try {
+      const r = await api<{ seating: Record<string, string> }>("/pods/seat", { method: "PUT", body: JSON.stringify({ seat: seatId, editorId }) });
+      if (current.current) setData({ ...current.current, seating: r.seating });
+    } catch (e) {
+      toast.error(errText(e, "Couldn't save that chair. Reload the page and try again."));
+      load();
+    } finally {
+      pending.current--;
+    }
+  }
+
   async function copyPrev() {
     if (!data) return;
     try {
@@ -248,10 +271,11 @@ export function PodsPage() {
           <span>{pod ? `${kindLabel(pod.kind)} pod · ${monthName(month)}` : "How the team is organised, month by month: each pod's channels and people"}</span>
         </div>
         <span className="pp-grow" />
-        {!pod && !narrow && (
+        {!pod && (
           <div className="pp-seg pd-viewseg" role="group" aria-label="Show the pods as">
-            <button type="button" className={view === "map" ? "on" : ""} aria-pressed={view === "map"} onClick={() => setView("map")}>Map</button>
-            <button type="button" className={view === "cards" ? "on" : ""} aria-pressed={view === "cards"} onClick={() => setView("cards")}>Cards</button>
+            {!narrow && <button type="button" className={view === "map" ? "on" : ""} aria-pressed={view === "map"} onClick={() => setView("map")}>Map</button>}
+            <button type="button" className={view === "cards" || (narrow && view === "map") ? "on" : ""} aria-pressed={view === "cards" || (narrow && view === "map")} onClick={() => setView("cards")}>Cards</button>
+            <button type="button" className={view === "table" ? "on" : ""} aria-pressed={view === "table"} onClick={() => setView("table")}>Table</button>
           </div>
         )}
         {!pod && (
@@ -269,6 +293,24 @@ export function PodsPage() {
       {error ? <div className="pp-card kh-empty">{error}</div>
         : !data ? <div className="pp-card kh-empty">Loading…</div>
         : pod ? <PodEditor data={data} pod={pod} commit={commit} onDone={() => go({ pod: null })} />
+        : view === "table" ? (
+          <OfficeSeats data={data} onSeat={seat} details={(podId, onHot) => {
+            const p = data.structure.pods.find((x) => x.id === podId);
+            if (!p) return null;
+            return (
+              <>
+                <PodBrief data={data} p={p} goalsBy={goalsBy} podGoals={podGoals} peopleFirst onPerson={onHot} onPersonHover={onHot}
+                  personEnd={(x) => <small>{seatLabelOf(data.seating, x.id) ?? "No chair yet"}</small>} />
+                {data.canEdit && (
+                  <div className="os-brieffoot">
+                    <Link className="kh-btn sm" to={`/goals-board?tab=pod&month=${data.month}&pod=${p.id}`}>Pod goals</Link>
+                    <button type="button" className="kh-btn sm pri" onClick={() => go({ pod: p.id })}>Edit pod</button>
+                  </div>
+                )}
+              </>
+            );
+          }} />
+        )
         : view === "map" && !narrow && data.structure.pods.length > 0 ? <PodMap data={data} goalsBy={goalsBy} podGoals={podGoals} onEdit={(id) => go({ pod: id })} />
         : <PodList data={data} goalsBy={goalsBy} podGoals={podGoals} commit={commit} onEdit={(id) => go({ pod: id })} onCopy={copyPrev}
             onFresh={(d) => { version.current = d.version; setData(d); }} />}
@@ -277,6 +319,7 @@ export function PodsPage() {
 }
 
 const VIEW_KEY = "echo-pods-view";
+type View = "map" | "cards" | "table";
 
 // The Pods map (the user's ask, 29 Nov 2026, from "ecosystem" pictures): the team in the
 // middle, each pod a coloured node on an orbit round it (its ring fills green as its pod
@@ -322,7 +365,7 @@ function helpLines(data: Ready, p: Pod): { key: string; who: string; text: strin
   const words = (h: Help) => h.types.map((t) => `${t.name} ${t.done} of ${t.jobs} done`).join(" · ");
   if (p.kind !== "floater") return (help[p.id] ?? []).map((h) => ({ key: h.editorId, who: name(h.editorId), text: words(h) }));
   const podName = (id: string) => s.pods.find((x) => x.id === id)?.name ?? "A pod";
-  return sorted(s).flatMap((pd) => (help[pd.id] ?? []).filter((h) => s.members[h.editorId]?.podId === p.id)
+  return sorted(s).filter((pd) => pd.id !== p.id).flatMap((pd) => (help[pd.id] ?? []).filter((h) => s.members[h.editorId]?.podId === p.id)
     .map((h) => ({ key: `${pd.id}:${h.editorId}`, who: `${name(h.editorId)} → ${podName(pd.id)}`, text: words(h) })));
 }
 function HelpList({ data, p, head }: { data: Ready; p: Pod; head: string }) {
@@ -340,6 +383,123 @@ function MBar({ pct, cls = "" }: { pct: number | null; cls?: string }) {
   return <span className={"pd-mbar " + cls} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(1, pct ?? 0)) * 100}%` }} /></span>;
 }
 const doneCls = (done: number, need: number) => (need <= 0 ? "" : done >= need ? "good" : done > 0 ? "warn" : "bad");
+// goal hours against capacity: how full in %, and in words
+const hoursOf = (need: number, cap: number) => ({ pct: cap > 0 ? Math.floor((need / cap) * 100) : null, hw: cap > 0 ? hoursWords(r1(need), r1(cap)) : null });
+const podAvatarOf = (data: Ready, p: Pod, big = false) => (
+  <span className={"pd-mpava" + (big ? " big" : "")} style={{ background: p.color }} aria-hidden="true">{data.looks?.[p.id]?.emoji || initialsOf(p.name)}</span>
+);
+const personAvaOf = (x: Person, big = false) => <span className={"pd-mpface" + (big ? " big" : "")} aria-hidden="true">{x.imageUrl ? <img src={x.imageUrl} alt="" /> : initialsOf(x.name)}</span>;
+const chanIconOf = (c: Channel, big = false) => <span className={"pd-mpchic " + (c.kind === "ads" ? "ads" : "social") + (big ? " big" : "")} aria-hidden="true">{c.kind === "ads" ? MI.ads(big ? 22 : 15) : MI.social(big ? 22 : 15)}</span>;
+function WorkChips({ s, p }: { s: Structure; p: Pod }) {
+  const made = madeKindsOf(s, p), kinds = made ? MAKES.filter((m) => made.includes(m.id)) : MAKES;
+  return (
+    <span className="pd-mpchips">
+      <i className="kind">{kindLabel(p.kind)}</i>
+      {kinds.map((m) => <i key={m.id} className={m.id === "ad" ? "ads" : "social"}>{m.id === "ad" ? MI.ads(12) : MI.social(12)}{m.label}</i>)}
+    </span>
+  );
+}
+
+// A pod in brief: who it is, its pod goals, goal hours and brand jobs, its channels and its people
+// (and the floaters helping it). The Map's panel and the Table's (pods-seats.tsx) show it. on*: what
+// pressing a goal tile, a channel or a person does (the Map goes a level deeper, with a chevron;
+// without onGoals the tile links to Goals › Pod goals; without onChan the channels are plain lines).
+// personEnd: what each person's line ends with (the Map: their hours; the Table: their chair).
+function PodBrief({ data, p, goalsBy, podGoals, picked = null, deeper = false, peopleFirst = false, onGoals, onChan, onPerson, onPersonHover, personEnd }: {
+  data: Ready; p: Pod; goalsBy: Record<string, { total: number; good: number }>; podGoals: PodGoalsResp | null;
+  picked?: string | null; deeper?: boolean; peopleFirst?: boolean; onGoals?: () => void; onChan?: (key: string) => void; onPerson?: (id: string) => void;
+  onPersonHover?: (id: string | null) => void; personEnd?: (x: Person) => ReactNode;
+}) {
+  const s = data.structure, me = data.meEditorId ?? null, g = goalsBy[p.id];
+  const people = data.people.filter((x) => s.members[x.id]?.podId === p.id);
+  const chans = data.channels.filter((c) => s.channels[c.key]?.podId === p.id);
+  const { pct, hw } = hoursOf(people.reduce((t, x) => t + x.goalHours, 0), people.reduce((t, x) => t + x.capacityHours, 0));
+  const pg = podGoals?.pods.find((x) => x.id === p.id) ?? null;
+  const plan = pg?.plan ?? [];
+  const pNeed = plan.reduce((t, x) => t + x.need, 0), pDone = plan.reduce((t, x) => t + x.done, 0);
+  const lead = people.find((x) => (s.members[x.id]?.roles ?? []).includes("lead"));
+  const person = (id: string) => data.people.find((x) => x.id === id) ?? null;
+  const goalTile = (
+    <>
+      <small>{MI.goal}Pod goals</small>
+      <b>{g?.total ? <>{g.good}<em>/{g.total}</em></> : "—"}</b>
+      <span>{g?.total ? "on track" : "none set yet"} {MI.chev}</span>
+    </>
+  );
+  const goalCls = "pd-mptile link " + (g?.total ? (g.good === g.total ? "good" : "warn") : "");
+  return (
+    <>
+      <div className="pd-mphero">
+        {podAvatarOf(data, p, true)}
+        <span className="pd-mpname"><b>{p.name}</b><WorkChips s={s} p={p} /></span>
+      </div>
+      {p.description && <p className="pd-mpnote">{p.description}</p>}
+      <div className="pd-mptiles three">
+        {onGoals
+          ? <button type="button" className={goalCls} onClick={onGoals}>{goalTile}</button>
+          : <Link className={goalCls} to={`/goals-board?tab=pod&month=${data.month}&pod=${p.id}`}>{goalTile}</Link>}
+        <div className={"pd-mptile " + (hw?.cls === "over" ? "bad" : "")}>
+          <small>{MI.clock}Goal hours</small>
+          <b>{pct != null ? `${pct}%` : "—"}</b>
+          <MBar pct={pct != null ? pct / 100 : 0} cls={hw?.cls === "over" ? "bad" : ""} />
+          <span>{hw ? hw.text : "no hours set"}</span>
+        </div>
+        <div className={"pd-mptile " + doneCls(pDone, pNeed)}>
+          <small>{MI.jobs}Brand jobs</small>
+          <b>{pNeed ? <>{pDone}<em>/{pNeed}</em></> : "—"}</b>
+          <MBar pct={pNeed ? pDone / pNeed : 0} cls={doneCls(pDone, pNeed)} />
+          <span>{pNeed ? "done this month" : "no brand goals"}</span>
+        </div>
+      </div>
+      {peopleFirst ? <>{peopleSec()}{chanSec()}</> : <>{chanSec()}{peopleSec()}</>}
+      <HelpList data={data} p={p} head="pd-mpsec" />
+    </>
+  );
+
+  function peopleSec() {
+    return (
+      <>
+      <div className="pd-mpsec">People · {people.length}{lead ? ` · led by ${lead.name}` : ""}</div>
+      {people.length ? people.map((x) => {
+        const h = hoursOf(x.goalHours, x.capacityHours), isLead = (s.members[x.id]?.roles ?? []).includes("lead");
+        const inner = (
+          <>
+            {personAvaOf(x)}
+            <span className="pd-mprowtx"><b>{x.name}{x.id === me ? " (you)" : ""}{isLead && <i className="pd-lead">{CROWN}Lead</i>}</b><small>{x.designation}</small></span>
+            <span className="pd-mprowend">{personEnd ? personEnd(x) : <small className={h.hw?.cls === "over" ? "bad" : ""}>{h.pct != null ? `${h.pct}% hours` : "—"}</small>}</span>
+            {deeper && <span className="pd-mpchev">{MI.chev}</span>}
+          </>
+        );
+        const hover = onPersonHover ? { onMouseEnter: () => onPersonHover(x.id), onMouseLeave: () => onPersonHover(null), onFocus: () => onPersonHover(x.id), onBlur: () => onPersonHover(null) } : {};
+        return onPerson
+          ? <button key={x.id} type="button" className={"pd-mprow" + (picked === x.id ? " on" : "")} onClick={() => onPerson(x.id)} {...hover}>{inner}</button>
+          : <div key={x.id} className="pd-mprow" {...hover}>{inner}</div>;
+      }) : <p className="pd-mpnote">Nobody yet.</p>}
+      </>
+    );
+  }
+  function chanSec() {
+    return (
+      <>
+      <div className="pd-mpsec">Channels · {chans.length}</div>
+      {chans.length ? chans.map((c) => {
+        const owner = s.channels[c.key]?.ownerId ? person(s.channels[c.key].ownerId!) : null, pl = plan.find((x) => x.key === c.key) ?? null;
+        const inner = (
+          <>
+            {chanIconOf(c)}
+            <span className="pd-mprowtx"><b>{c.name}</b><small>{c.kind === "ads" ? "Ad brand" : "Social channel"}{owner ? ` · ${owner.name}` : ""}</small></span>
+            <span className="pd-mprowend">{pl && pl.need > 0 ? <><em className={"pd-mppill " + doneCls(pl.done, pl.need)}>{pl.done}/{pl.need}</em><small>jobs</small></> : <small>—</small>}</span>
+            {deeper && <span className="pd-mpchev">{MI.chev}</span>}
+          </>
+        );
+        return onChan
+          ? <button key={c.key} type="button" className={"pd-mprow" + (picked === c.key ? " on" : "")} onClick={() => onChan(c.key)}>{inner}</button>
+          : <div key={c.key} className="pd-mprow">{inner}</div>;
+      }) : <p className="pd-mpnote">{p.kind === "floater" ? "No channels of its own: its people help the pods that are full." : "No channels yet."}</p>}
+      </>
+    );
+  }
+}
 
 function PodMap({ data, goalsBy, podGoals, onEdit }: {
   data: Ready; goalsBy: Record<string, { total: number; good: number }>; podGoals: PodGoalsResp | null; onEdit: (id: string) => void;
@@ -399,19 +559,8 @@ function PodMap({ data, goalsBy, podGoals, onEdit }: {
   const go = (l: MapLevel | null) => (e?: { stopPropagation: () => void }) => { e?.stopPropagation(); setLevel(l); };
 
   // ---- the panel's levels ----
-  const hoursOf = (need: number, cap: number) => ({ pct: cap > 0 ? Math.floor((need / cap) * 100) : null, hw: cap > 0 ? hoursWords(r1(need), r1(cap)) : null });
-  const workChips = (p: Pod) => {
-    const made = madeKindsOf(s, p), kinds = made ? MAKES.filter((m) => made.includes(m.id)) : MAKES;
-    return (
-      <span className="pd-mpchips">
-        <i className="kind">{kindLabel(p.kind)}</i>
-        {kinds.map((m) => <i key={m.id} className={m.id === "ad" ? "ads" : "social"}>{m.id === "ad" ? MI.ads(12) : MI.social(12)}{m.label}</i>)}
-      </span>
-    );
-  };
-  const podAvatar = (p: Pod, big = false) => <span className={"pd-mpava" + (big ? " big" : "")} style={{ background: p.color }} aria-hidden="true">{lookOf(p.id).emoji || initialsOf(p.name)}</span>;
-  const personAva = (x: Person, big = false) => <span className={"pd-mpface" + (big ? " big" : "")} aria-hidden="true">{x.imageUrl ? <img src={x.imageUrl} alt="" /> : initialsOf(x.name)}</span>;
-  const chanIcon = (c: Channel, big = false) => <span className={"pd-mpchic " + (c.kind === "ads" ? "ads" : "social") + (big ? " big" : "")} aria-hidden="true">{c.kind === "ads" ? MI.ads(big ? 22 : 15) : MI.social(big ? 22 : 15)}</span>;
+  const podAvatar = (p: Pod, big = false) => podAvatarOf(data, p, big);
+  const personAva = personAvaOf, chanIcon = chanIconOf;
   const planOf = (podId: string, key: string) => pgOf(podId)?.plan.find((x) => x.key === key) ?? null;
 
   function teamPanel() {
@@ -451,62 +600,10 @@ function PodMap({ data, goalsBy, podGoals, onEdit }: {
   }
 
   function podPanel(n: Node) {
-    const p = n.p, g = goalsBy[p.id], { pct, hw } = hoursOf(n.need, n.cap);
-    const plan = pgOf(p.id)?.plan ?? [];
-    const pNeed = plan.reduce((t, x) => t + x.need, 0), pDone = plan.reduce((t, x) => t + x.done, 0);
-    const lead = n.people.find((x) => (s.members[x.id]?.roles ?? []).includes("lead"));
     return (
-      <>
-        <div className="pd-mphero">
-          {podAvatar(p, true)}
-          <span className="pd-mpname"><b>{p.name}</b>{workChips(p)}</span>
-        </div>
-        {p.description && <p className="pd-mpnote">{p.description}</p>}
-        <div className="pd-mptiles three">
-          <button type="button" className={"pd-mptile link " + (g?.total ? (g.good === g.total ? "good" : "warn") : "")} onClick={go({ at: "goals", pod: p.id })}>
-            <small>{MI.goal}Pod goals</small>
-            <b>{g?.total ? <>{g.good}<em>/{g.total}</em></> : "—"}</b>
-            <span>{g?.total ? "on track" : "none set yet"} {MI.chev}</span>
-          </button>
-          <div className={"pd-mptile " + (hw?.cls === "over" ? "bad" : "")}>
-            <small>{MI.clock}Goal hours</small>
-            <b>{pct != null ? `${pct}%` : "—"}</b>
-            <MBar pct={pct != null ? pct / 100 : 0} cls={hw?.cls === "over" ? "bad" : ""} />
-            <span>{hw ? hw.text : "no hours set"}</span>
-          </div>
-          <div className={"pd-mptile " + doneCls(pDone, pNeed)}>
-            <small>{MI.jobs}Brand jobs</small>
-            <b>{pNeed ? <>{pDone}<em>/{pNeed}</em></> : "—"}</b>
-            <MBar pct={pNeed ? pDone / pNeed : 0} cls={doneCls(pDone, pNeed)} />
-            <span>{pNeed ? "done this month" : "no brand goals"}</span>
-          </div>
-        </div>
-        <div className="pd-mpsec">Channels · {n.chans.length}</div>
-        {n.chans.length ? n.chans.map((c) => {
-          const owner = s.channels[c.key]?.ownerId ? person(s.channels[c.key].ownerId!) : null, pl = planOf(p.id, c.key);
-          return (
-            <button key={c.key} type="button" className={"pd-mprow" + (picked === c.key ? " on" : "")} onClick={go({ at: "chan", pod: p.id, key: c.key })}>
-              {chanIcon(c)}
-              <span className="pd-mprowtx"><b>{c.name}</b><small>{c.kind === "ads" ? "Ad brand" : "Social channel"}{owner ? ` · ${owner.name}` : ""}</small></span>
-              <span className="pd-mprowend">{pl && pl.need > 0 ? <><em className={"pd-mppill " + doneCls(pl.done, pl.need)}>{pl.done}/{pl.need}</em><small>jobs</small></> : <small>—</small>}</span>
-              <span className="pd-mpchev">{MI.chev}</span>
-            </button>
-          );
-        }) : <p className="pd-mpnote">{p.kind === "floater" ? "A floater pod holds no channels: its people help the pods that are full." : "No channels yet."}</p>}
-        <div className="pd-mpsec">People · {n.people.length}{lead ? ` · led by ${lead.name}` : ""}</div>
-        {n.people.length ? n.people.map((x) => {
-          const h = hoursOf(x.goalHours, x.capacityHours), isLead = (s.members[x.id]?.roles ?? []).includes("lead");
-          return (
-            <button key={x.id} type="button" className={"pd-mprow" + (picked === x.id ? " on" : "")} onClick={go({ at: "person", pod: p.id, id: x.id })}>
-              {personAva(x)}
-              <span className="pd-mprowtx"><b>{x.name}{x.id === me ? " (you)" : ""}{isLead && <i className="pd-lead">{CROWN}Lead</i>}</b><small>{x.designation}</small></span>
-              <span className="pd-mprowend"><small className={h.hw?.cls === "over" ? "bad" : ""}>{h.pct != null ? `${h.pct}% hours` : "—"}</small></span>
-              <span className="pd-mpchev">{MI.chev}</span>
-            </button>
-          );
-        }) : <p className="pd-mpnote">Nobody yet.</p>}
-        <HelpList data={data} p={p} head="pd-mpsec" />
-      </>
+      <PodBrief data={data} p={n.p} goalsBy={goalsBy} podGoals={podGoals} picked={picked} deeper
+        onGoals={() => setLevel({ at: "goals", pod: n.p.id })} onChan={(key) => setLevel({ at: "chan", pod: n.p.id, key })}
+        onPerson={(id) => setLevel({ at: "person", pod: n.p.id, id })} />
     );
   }
 
@@ -1278,15 +1375,10 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
   // who may own or work on this pod's channels: its people, and floaters from any pod
   const choices = data.people.filter((x) => belongs(s, pod.id, x.id));
   const setPod = (f: Partial<Pod>) => commit((x) => { Object.assign(x.pods.find((p) => p.id === pod.id)!, f); });
-  // a floater pod holds no channels (the user's rule, 3 Dec 2026): turning a pod into one lets its channels go
+  // a floater pod may hold channels of its own (the user's call, 4 Dec 2026), and its people
+  // also help the other pods
   const floater = pod.kind === "floater";
-  const setKind = (kind: Kind) => {
-    commit((x) => {
-      x.pods.find((p) => p.id === pod.id)!.kind = kind;
-      if (kind === "floater") for (const c of Object.values(x.channels)) if (c.podId === pod.id) c.podId = null;
-    });
-    if (kind === "floater" && keys.length) toast.message(`${keys.length === 1 ? "Its channel is" : `Its ${keys.length} channels are`} back under "Not in any pod": a floater pod holds none.`);
-  };
+  const setKind = (kind: Kind) => commit((x) => { x.pods.find((p) => p.id === pod.id)!.kind = kind; });
   const tickChannel = (key: string, on: boolean) => commit((x) => {
     const c = x.channels[key] ?? { podId: null, ownerId: null, backupId: null, ownerPct: DEFAULT_OWNER_PCT, crew: [] };
     x.channels[key] = { ...c, podId: on ? pod.id : null };
@@ -1345,7 +1437,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
             <button key={c} type="button" role="radio" aria-checked={pod.color === c} aria-label={`Colour ${c}`} className={pod.color === c ? "on" : ""} style={{ background: c }} onClick={() => setPod({ color: c })} />
           ))}
         </div>
-        {floater && <p className="pp-faint pd-hint">A floater pod supports the others. It holds no channels: its people take the work a full pod can't fit.</p>}
+        {floater && <p className="pp-faint pd-hint">A floater pod supports the others: its people take the work a full pod can't fit. It can also have channels of its own, or none.</p>}
         <div className="pd-sub">What does this pod make?</div>
         <div className="pd-ticks">
           {MAKES.map((w) => {
@@ -1368,21 +1460,20 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
         </p>
       </div>
 
-      {floater ? (
+      {floater && (
         <div className="pp-card pd-step">
-          <h2>2 · Where do floaters help?</h2>
+          <h2>How floaters work</h2>
           <ul className="pd-rules">
-            <li>A floater pod holds no channels. Its people help the other pods.</li>
-            <li>In Set goals, once everyone in a pod is at 90% or more of their hours, what that pod's channels still need in Brand goals can go to a floater.</li>
-            <li>A floater can help more than one pod in the same month.</li>
-            <li>Their Social or Ads work on a pod's channel counts for that pod, and that pod's lead reviews it first.</li>
-            <li>A floater pod isn't ranked for Best pod.</li>
+            <li>Its people help the other pods. In Set goals, once everyone in a pod is at 90% or more of their hours, what that pod's channels still need in Brand goals can go to a floater.</li>
+            <li>A floater can help more than one pod in the same month. Their Social or Ads work on a pod's channel counts for that pod, and that pod's lead reviews it first.</li>
+            <li>It can also have channels of its own (step 2), or none. Its own channels' work is its people's, comes first in their Set goals, and this pod's lead reviews it.</li>
+            <li>With channels of its own, it's ranked for Best pod like the others.</li>
           </ul>
         </div>
-      ) : (
+      )}
       <div className="pp-card pd-step">
         <div className="pd-stephd">
-          <h2>2 · Which channels are in this pod?</h2>
+          <h2>2 · Which channels are in this pod?{floater && <small className="pp-faint"> (its own, if any)</small>}</h2>
           <span className="pp-faint">{keys.length} picked</span>
         </div>
         {groups.map((g) => (
@@ -1401,9 +1492,8 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
             </div>
           </div>
         ))}
-        <p className="pp-faint pd-hint">Ticking one that sits in another pod moves it here.</p>
+        <p className="pp-faint pd-hint">Ticking one that sits in another pod moves it here.{floater ? " Leave all unticked and its people only help the other pods." : ""}</p>
       </div>
-      )}
 
       <div className="pp-card pd-step">
         <div className="pd-stephd">
@@ -1447,7 +1537,7 @@ function PodEditor({ data, pod, commit, onDone }: { data: Ready; pod: Pod; commi
         <p className="pp-faint pd-hint">Position and hours come from Team › Roster and Goals, so they're set there.</p>
       </div>
 
-      {!floater && (
+      {(!floater || keys.length > 0) && (
       <div className="pp-card pd-step">
         <h2>5 · Who runs each channel?</h2>
         {keys.length ? keys.map((c) => {

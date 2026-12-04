@@ -5,6 +5,16 @@ export type Release = { version: string; date: string; notes: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: "1.3",
+    date: "2026-12-04",
+    notes: [
+      "Pods: a new Table view of the office seating; Admins seat each person at their chair",
+      "Table view: click a pod and its table zooms in, with the pod's goals, hours, people and channels beside it",
+      "A floater pod can have channels of its own: its people do that work and still help the other pods",
+      "Set goals puts a floater's own pod first; its own channels' work is reviewed by its pod lead, and it's ranked for Best pod",
+    ],
+  },
+  {
     version: "1.2",
     date: "2026-12-04",
     notes: [

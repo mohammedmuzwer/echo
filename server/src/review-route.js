@@ -118,7 +118,8 @@ export async function reviewContext(orgId) {
     // who each person reports to (Team › Roster)
     (await hasColumn("editor", "lead_editor_id")) ? pool.query("select id, lead_editor_id from editor where org_id = $1 and lead_editor_id is not null", [orgId]) : { rows: [] },
     // each pod's channels and ad brands, and which pods are floater pods: a floater's work
-    // goes to the pod whose channel it's on (the user's rule, 3 Dec 2026)
+    // goes to the pod whose channel it's on (the user's rule, 3 Dec 2026), their own floater
+    // pod's lead for its own channels (4 Dec 2026)
     podsOn ? pool.query(
       `select pc.channel_id, pc.ad_team_id, pc.pod_id, pc.month::text as month, (p.kind = 'floater') as floater
          from pod_channel pc join pod p on p.id = pc.pod_id
@@ -147,11 +148,11 @@ export async function reviewContext(orgId) {
   const podLeads = new Map();
   for (const m of podRows) if ((m.roles ?? []).includes("lead")) podLeads.set(m.pod_id, [...(podLeads.get(m.pod_id) ?? []), m.editor_id]);
   const leadOf = new Map(leadsOf.rows.map((r) => [r.id, r.lead_editor_id]));
-  // which pod holds each channel and ad brand, the same month as podOf (a floater pod holds none)
+  // which pod holds each channel and ad brand, the same month as podOf (a floater pod's own too)
   const podMonth = podRows[0]?.month ?? null;
   const placePod = new Map();
   for (const r of places.rows) {
-    if (r.month !== podMonth || r.floater) continue;
+    if (r.month !== podMonth) continue;
     placePod.set(r.channel_id ? `c:${r.channel_id}` : `a:${r.ad_team_id}`, r.pod_id);
   }
   return {
@@ -172,7 +173,8 @@ export function chainStages(task, ctx) {
   let podId = ctx.podOf.get(task.editor_id);
   if (!podId) return null;
   // a floater's work: the pod whose channel or ad brand it's on reviews it first (the user's
-  // rule, 3 Dec 2026); on none of the pods' channels, there's no Pod lead step
+  // rule, 3 Dec 2026) — their own floater pod's lead for its own channels (4 Dec 2026); on none
+  // of the pods' channels, their own floater pod's lead, if it has one
   if (ctx.floaterPods?.has(podId)) {
     const place = task.ad_team_id ? `a:${task.ad_team_id}` : task.channel_id ? `c:${task.channel_id}` : null;
     podId = (place && ctx.placePod?.get(place)) ?? podId;

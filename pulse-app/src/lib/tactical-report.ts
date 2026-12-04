@@ -31,7 +31,10 @@ export type Suggestion = { editorId: string; rows: SuggestionRow[] | null };
 export type ReportEditor = { id: string; name: string; designation?: string | null; employee_code?: string | null; active?: boolean };
 // the month's pods (GET /pods): who's in which, and each pod's look (pic: its picture's stamp)
 export type PodsMonth = {
-  structure?: { pods: { id: string; name: string; color: string; kind?: string }[]; members: Record<string, { podId: string; roles?: string[] }> };
+  structure?: {
+    pods: { id: string; name: string; color: string; kind?: string }[]; members: Record<string, { podId: string; roles?: string[] }>;
+    channels?: Record<string, { podId: string | null }>;
+  };
   looks?: Record<string, { pic?: string | null }>;
 } | null;
 // a pod in a review: the average of its people's adjusted goal cards (and before hours were added)
@@ -94,14 +97,15 @@ function shortNames(list: { id: string; name: string }[]) {
   }));
 }
 
-// The pods of a review, best first: each pod's people who had goals in it. A floater pod is
-// left out: its people's work is spread over the other pods (the user's rule, 3 Dec 2026).
+// The pods of a review, best first: each pod's people who had goals in it. A floater pod with
+// no channels of its own is left out: its people's work is spread over the other pods (the
+// user's rule, 3 Dec 2026); with channels of its own it's ranked like the others (4 Dec 2026).
 export function rankPods(people: ReportPerson[], pods: PodsMonth): PodRank[] {
   const s = pods?.structure;
   if (!s?.pods?.length) return [];
   const out: PodRank[] = [];
   for (const pod of s.pods) {
-    if (pod.kind === "floater") continue;
+    if (pod.kind === "floater" && !Object.values(s.channels ?? {}).some((c) => c.podId === pod.id)) continue;
     const ids = new Set(Object.entries(s.members ?? {}).filter(([, m]) => m.podId === pod.id).map(([id]) => id));
     const mine = people.filter((p) => ids.has(p.id));
     if (!mine.length) continue;

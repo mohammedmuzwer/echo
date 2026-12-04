@@ -116,6 +116,8 @@ export type ChatEvent =
   | { type: "tactical-update"; review: string | null }
   // someone changed a month's pods (pages/pods.tsx re-reads it)
   | { type: "pods-update"; month: string }
+  // someone moved who sits where in the office (Pods › Table re-reads it)
+  | { type: "seats-update" }
   // Not from the server: the stream came back after a drop, so anything open
   // should refetch what it may have missed.
   | { type: "resync" };

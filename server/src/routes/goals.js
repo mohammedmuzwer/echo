@@ -389,8 +389,9 @@ goalsRouter.get("/goals/set-all", requirePermission("edit_goals"), async (req, r
     // channels together, so its people can't together be given past it. Someone in no pod, or
     // a month with no brand goals at all: nothing narrowed.
     const chanOf = {}, podNeed = {};
-    // the pods holding channels, in their order (not floater pods: they hold none), for Set goals'
-    // floaters — who take what a full pod's channels still need (the user's rule, 3 Dec 2026)
+    // the pods holding channels, in their order, for Set goals' floaters — who take what a full
+    // pod's channels still need (the user's rule, 3 Dec 2026), and their own floater pod's, when
+    // it holds channels of its own (4 Dec 2026)
     let podList = [];
     const asked = (await hasColumn("pod_channel", "crew")) ? await typesByPlace(req.orgId, month) : null;
     if (asked) {
@@ -430,9 +431,9 @@ goalsRouter.get("/goals/set-all", requirePermission("edit_goals"), async (req, r
         chanOf[id] = { names: [...new Set(all.map(([, n]) => n))], social: part(all.filter(([p]) => p.startsWith("c:"))), ads: part(all.filter(([p]) => p.startsWith("a:"))) };
       }
       const byPod = {};
-      for (const r of pcs) if (!r.pod_floater) (byPod[r.pod_id] ??= new Map()).set(placeKey(r), placeName(r));
+      for (const r of pcs) (byPod[r.pod_id] ??= new Map()).set(placeKey(r), placeName(r));
       for (const [podId, m] of Object.entries(byPod)) podNeed[podId] = needOf([...m]);
-      podList = [...new Map(pcs.filter((r) => !r.pod_floater).map((r) => [r.pod_id, { id: r.pod_id, name: r.pod_name }])).values()];
+      podList = [...new Map(pcs.map((r) => [r.pod_id, { id: r.pod_id, name: r.pod_name, ...(r.pod_floater ? { floater: true } : {}) }])).values()];
     }
     const [brandNeed, brandNames, ready] = await Promise.all([brandNeedByType(req.orgId, month), brandNamesByType(req.orgId, month), floaterGoalsReady()]);
     // each floater's goal by pod (../floater-goals.js): editorId → { [typeId]: { [podId]: jobs } };

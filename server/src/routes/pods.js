@@ -81,6 +81,22 @@ async function channelsFor(orgId) {
   ];
 }
 
+// Seating (Pods › Table, the user's ask, 4 Dec 2026): who sits in which chair in the office, as
+// the user's floor plan has it: three long tables of four (two chairs a side: a, b on top; c, d
+// below) and two single desks. Kept in the workspace's settings (org.settings.seating: seat →
+// person), not by month: a chair stays yours until someone moves you. The page colours each
+// chair by its person's pod in the month shown.
+export const SEATS = ["t1a", "t1b", "t1c", "t1d", "t2a", "t2b", "t2c", "t2d", "t3a", "t3b", "t3c", "t3d", "d1", "d2"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const seatsClean = (raw) => Object.fromEntries(Object.entries(raw && typeof raw === "object" ? raw : {})
+  .filter(([seat, id]) => SEATS.includes(seat) && typeof id === "string" && UUID.test(id)));
+const seatingReady = () => hasColumn("org", "settings");
+async function seatingOf(orgId) {
+  if (!(await seatingReady())) return null;
+  const { rows } = await pool.query("select settings->'seating' as s from org where id = $1", [orgId]);
+  return seatsClean(rows[0]?.s);
+}
+
 // One after another: while saving, `db` is the one connection holding the lock
 async function readStructure(db, orgId, month) {
   const pods = await db.query(`select id, name, kind, color, description, sort_order as "sortOrder", ${(await kindsReady()) ? "work_kinds" : "null::text[]"} as "workKinds" from pod where org_id = $1 and month = $2`, [orgId, first(month)]);
@@ -148,10 +164,14 @@ async function payload(req, month) {
   const maxPeople = (await hasColumn("org", "settings"))
     ? podMaxOf((await pool.query("select settings from org where id = $1", [req.orgId])).rows[0]?.settings)
     : POD_MAX_PEOPLE;
+  // who sits where (only people still on the roster: someone who left leaves an empty chair)
+  const onRoster = new Set(people.map((p) => p.id));
+  const seats = await seatingOf(req.orgId);
+  const seating = seats && Object.fromEntries(Object.entries(seats).filter(([, id]) => onRoster.has(id)));
   return {
     ready: true, month, months: months.rows.map((r) => r.m), canEdit: !!canEdit, version: versionOf(structure),
     chats, looks, meEditorId: meRow.rows[0]?.editor_id ?? null,
-    structure, people, channels, maxPeople, floaterHelp,
+    structure, people, channels, maxPeople, floaterHelp, seating,
     // an Ads team says so in the checks (Longer Life the channel, Longer Life the Ads team)
     checks: validate({ struct: structure, people, channels: channels.map((c) => (c.kind === "ads" ? { ...c, name: `${c.name} (ad brand)` } : c)), maxPeople }),
     prev: { month: prevMonthOf(month), pods: prev.rows[0].n },
@@ -261,6 +281,42 @@ podsRouter.put("/pods", async (req, res, next) => {
       for (const r of rows) await syncPodChat(req.orgId, r.id);
     }
     res.json(await payload(req, month));
+  } catch (err) { next(err); }
+});
+
+// PUT /pods/seat { seat, editorId } — sits someone in a chair (Pods › Table); they leave any other
+// chair they had. editorId null empties the chair. The Admins and the Super Admin, as for pods.
+const SeatBody = z.object({ seat: z.enum(SEATS), editorId: Id.nullable() }).strict();
+podsRouter.put("/pods/seat", async (req, res, next) => {
+  const parsed = SeatBody.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Pick a chair." });
+  const { seat, editorId } = parsed.data;
+  try {
+    if (!(await seatingReady())) return res.status(409).json({ error: "Seating needs a database update first." });
+    if (!(await isAdmin(req))) return res.status(403).json({ error: "Seating people is for the Admins and the Super Admin." });
+    if (editorId) {
+      const { rowCount } = await pool.query("select 1 from editor where id = $1 and org_id = $2 and active", [editorId, req.orgId]);
+      if (!rowCount) return res.status(400).json({ error: "That person isn't on the team any more. Reload the page." });
+    }
+    const c = await pool.connect();
+    let seating;
+    try {
+      await c.query("begin");
+      const { rows } = await c.query("select settings->'seating' as s from org where id = $1 for update", [req.orgId]);
+      seating = seatsClean(rows[0]?.s);
+      for (const [k, id] of Object.entries(seating)) if (id === editorId) delete seating[k];
+      if (editorId) seating[seat] = editorId; else delete seating[seat];
+      await c.query("update org set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{seating}', $2::jsonb) where id = $1", [req.orgId, JSON.stringify(seating)]);
+      await c.query("commit");
+    } catch (err) {
+      await c.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+    // other open Pods pages show it at once
+    pushToOrg(req.orgId, { type: "seats-update" });
+    res.json({ seating });
   } catch (err) { next(err); }
 });
 
