@@ -5,6 +5,16 @@ export type Release = { version: string; date: string; notes: string[] };
 
 export const RELEASES: Release[] = [
   {
+    version: "1.4",
+    date: "2026-12-06",
+    notes: [
+      "New VSL page (Super Admin and Managers): type each day's funnels (price, spend, paid and free leads) and it saves itself",
+      "The VSL · Daily Performance report fills in as you type: spend, cost per opt-in, paid and free leads, Paid CPL and the total",
+      "Screenshot mode shows the report alone; copy it as a picture, download it, or print it",
+      "A new day starts with your last day's funnels, and Saved days lists each day's totals",
+    ],
+  },
+  {
     version: "1.3",
     date: "2026-12-04",
     notes: [

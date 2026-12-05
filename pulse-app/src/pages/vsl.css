@@ -1,0 +1,78 @@
+/* VSL (pages/vsl.tsx). The report itself has its own fixed look (REPORT_CSS in vsl.tsx). */
+.vsl .kh-btn.sm{height:30px;padding:0 11px;font-size:12px}
+.vsl-msg{padding:22px;max-width:640px}
+.vsl-msg p{margin:6px 0 0;color:var(--pp-text2)}
+.vsl-days{display:flex;align-items:center;gap:6px}
+.vsl-days .kh-in{height:32px;width:auto}
+.vsl-days .kh-btn.sm{min-width:30px;padding:0 9px;font-size:15px;line-height:1}
+.vsl-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.vsl-side{display:flex;flex-direction:column;gap:16px;min-width:0}
+.vsl-preview{min-width:0;position:sticky;top:calc(var(--topbar-h, 64px) + 12px)}
+.vsl-card{padding:18px}
+.vsl-cardhd{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:12px}
+.vsl-cardhd h2{margin:0;font-size:15px;font-weight:700;white-space:nowrap}
+.vsl-status{font-size:12px;color:var(--pp-text3);text-align:right}
+.vsl-status.saved{color:var(--pp-good)}
+.vsl-status.error{color:var(--pp-bad)}
+.vsl-status.fresh{color:var(--pp-warn)}
+
+/* the funnels: one row each */
+.vsl-fields{display:flex;flex-direction:column;gap:8px}
+.vsl-frow{display:grid;grid-template-columns:minmax(110px,1.5fr) minmax(56px,.8fr) minmax(84px,1.25fr) minmax(54px,.8fr) minmax(54px,.8fr) 30px;gap:8px;align-items:center}
+.vsl-fhead span{font-size:11.5px;font-weight:600;color:var(--pp-text3)}
+.vsl-f{display:block;min-width:0}
+.vsl-f .kh-in{width:100%;min-width:0;height:36px;padding:0 9px;-moz-appearance:textfield}
+.vsl-f .kh-in::-webkit-outer-spin-button,.vsl-f .kh-in::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.vsl-cap{display:none}
+.vsl-x{width:30px;height:30px;border:0;border-radius:8px;background:var(--pp-sunk);color:var(--pp-bad);font-size:18px;line-height:1;cursor:pointer}
+.vsl-x:hover{background:var(--pp-sunk2)}
+.vsl-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px}
+
+/* saved days */
+.vsl-hist{display:flex;flex-direction:column}
+.vsl-hrow{display:grid;grid-template-columns:minmax(90px,1fr) minmax(80px,1fr) minmax(120px,1.4fr) minmax(70px,.8fr);gap:10px;align-items:center;
+  padding:9px 10px;border:0;border-radius:10px;background:transparent;color:var(--pp-text);font:500 12.5px 'Plus Jakarta Sans',sans-serif;text-align:left;cursor:pointer}
+.vsl-hrow:hover{background:var(--pp-sunk)}
+.vsl-hrow.on{background:var(--pp-acSoft)}
+.vsl-hrow span:last-child{text-align:right}
+.vsl-hrow i{font-style:normal;font-weight:700}
+.vsl-hrow i.g{color:var(--pp-good)}.vsl-hrow i.a{color:var(--pp-warn)}
+
+/* Screenshot mode: the report alone on a plain page */
+.vsl-shot{position:fixed;inset:0;z-index:2000;overflow:auto;background:#f5f7f8;padding:16px 24px 32px;animation:vsl-in .18s ease both}
+.vsl-shotbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;max-width:800px;margin:0 auto 14px}
+.vsl-shotbtn{border:0;background:#e7eff0;color:#07515e;padding:9px 14px;border-radius:6px;cursor:pointer;font:600 13px Arial,sans-serif}
+.vsl-shotbtn:first-child{background:#07515e;color:#fff}
+.vsl-shothint{color:#79858b;font:12px Arial,sans-serif}
+.vsl-shotpage{max-width:800px;margin:0 auto}
+@keyframes vsl-in{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion: reduce){.vsl-shot{animation:none}}
+
+/* Print: the report alone (only while the VSL page prints) */
+@media print{
+  html.vsl-print body *{visibility:hidden}
+  html.vsl-print .vsl-shotpage,html.vsl-print .vsl-shotpage *{visibility:visible}
+  html.vsl-print .vsl-shot{position:absolute;inset:0;background:#fff;padding:0;overflow:visible}
+  html.vsl-print .vsl-shotbar{display:none}
+  html.vsl-print .vsr{border:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  html.vsl-print .vsr *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+
+@media (max-width:1100px){
+  .vsl-grid{grid-template-columns:minmax(0,1fr)}
+  .vsl-preview{position:static}
+}
+@media (max-width:640px){
+  .vsl-card{padding:14px}
+  .vsl-fhead{display:none}
+  .vsl-frow{grid-template-columns:minmax(0,.85fr) minmax(0,1.3fr) minmax(0,.85fr) minmax(0,.85fr);row-gap:6px;padding-bottom:10px;border-bottom:1px solid var(--pp-line2)}
+  .vsl-f.name{grid-column:1 / 4}
+  .vsl-x{grid-column:4;grid-row:1;justify-self:end}
+  .vsl-cap{display:block;font-size:10.5px;font-weight:600;color:var(--pp-text3);margin-bottom:3px}
+  .vsl-f.name .vsl-cap{display:none}
+  .vsl-hrow{grid-template-columns:1fr 1fr;row-gap:2px}
+  .vsl-hrow span:last-child{text-align:left}
+  .vsl-shot{padding:10px 8px 24px}
+  .vsl-shothint{display:none}
+  .vsl-days{flex-wrap:wrap}
+}

@@ -34,6 +34,8 @@ export type NavItem = {
   uploadsOnly?: boolean;
   // Team tracker: the Managers, Asst. Managers and Team Leads (and admins)
   leadsOnly?: boolean;
+  // VSL: the Super Admin and the Managers (by position) alone
+  vslOnly?: boolean;
   // Social / Ads / Team: one sidebar item standing for its tabs' pages (lib/sections.ts)
   area?: SectionKey;
 };
@@ -86,6 +88,9 @@ export const NAV_ITEMS: NavItem[] = [
   // Ideas & Strategy — a plan for each purpose: problem, solution, action plan (pages/strategy.tsx).
   // The Admins' and the Super Admin's alone (everyone writes their tactical review on Goals).
   { title: "Ideas & Strategy", href: "/strategy", icon: "💡", section: "Manage", adminOnly: true },
+  // VSL — each day's funnels: spend, paid and free leads, and the daily report (pages/vsl.tsx).
+  // The Super Admin's and the Managers' alone.
+  { title: "VSL", href: "/vsl", icon: "📊", section: "Manage", vslOnly: true },
   // Widgets — small helpers for whoever wants them (pages/widgets.tsx): an icon by your name, at the sidebar's foot.
   { title: "Widgets", href: "/widgets", icon: "🧩", section: "Manage" },
   { title: "Library", href: "/posts", icon: "🗂️", section: "Manage", showBadge: true },
@@ -117,6 +122,7 @@ export const PAGE_META: Record<string, [string, string]> = {
   "/posts": ["Library", "Every post, planned and published, with its numbers — replaces the Manual Entry sheet"],
   "/knowledge": ["Knowledge Hub", "SOPs, brand guidelines and training"],
   "/strategy": ["Ideas & Strategy", "A plan for each purpose: problem, solution, action plan"],
+  "/vsl": ["VSL", "Each day's funnels: spend, leads and cost per lead, and the daily report"],
   "/widgets": ["Widgets", "Small helpers for your day. Use the ones you need"],
   "/goals-board": ["Goals", "This month's goals by content type, and how far along they are"],
   "/pods": ["Pods", "How the team is organised, month by month"],

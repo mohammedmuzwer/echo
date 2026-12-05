@@ -22,7 +22,7 @@ import { hasSeenTask, useTaskAssignNotify } from "@/lib/use-task-notify";
 import { useDueOverdueNotify, useOverdueTaskNotify, useReviewWaitingNotify } from "@/lib/use-overdue-notify";
 import { useReviewAccess } from "@/lib/use-review-access";
 import { useOrg } from "@/lib/use-org";
-import { homeRoleOf, seesTeamAttendance } from "@/lib/home-role";
+import { homeRoleOf, positionKey, seesTeamAttendance } from "@/lib/home-role";
 import { setWeekStart } from "@/lib/date-range";
 import { ViewAsBar, ViewAsModal } from "@/components/view-as";
 import { TaskPanel } from "@/pages/tasks";
@@ -58,7 +58,7 @@ import { PositionMark } from "@/components/position-mark";
 // that isn't placed here lands at the end of Operations.
 const SIDEBAR_GROUPS: { label: string; hrefs: string[] }[] = [
   { label: "Workspace", hrefs: ["/home", "/inbox", "/chat", "/tasks"] },
-  { label: "Operations", hrefs: ["/social", "/ads", "/team", "/knowledge", "/strategy"] },
+  { label: "Operations", hrefs: ["/social", "/ads", "/team", "/knowledge", "/strategy", "/vsl"] },
 ];
 // Social, Ads and Team stand for these, as tabs (lib/sections.ts); Widgets is an icon
 // by your name. They all stay reachable by address and Search.
@@ -69,8 +69,8 @@ const OFF_SIDEBAR = new Set(["/settings", "/posts/new", "/metrics", "/scheduling
 // Knowledge Hub (SOPs and training can be read first thing). The rest of the
 // Operations group (Pipeline, Posts, Leaderboard, Goals) waits for it: those
 // links stay greyed, and clicking one asks them to start work.
-const OPEN_WHEN_LOCKED = new Set(["/home", "/inbox", "/leave", "/activity", "/chat", "/tasks", "/analytics", "/settings", "/channels", "/task-rules", "/knowledge", "/strategy", "/widgets"]);
-const LIVE_WHEN_LOCKED = new Set(["/home", "/inbox", "/chat", "/tasks", "/analytics", "/knowledge", "/strategy", "/widgets"]);
+const OPEN_WHEN_LOCKED = new Set(["/home", "/inbox", "/leave", "/activity", "/chat", "/tasks", "/analytics", "/settings", "/channels", "/task-rules", "/knowledge", "/strategy", "/vsl", "/widgets"]);
+const LIVE_WHEN_LOCKED = new Set(["/home", "/inbox", "/chat", "/tasks", "/analytics", "/knowledge", "/strategy", "/vsl", "/widgets"]);
 const openWhenLocked = (path: string) => OPEN_WHEN_LOCKED.has(path) || path.startsWith("/analytics/");
 const RAIL_KEY = "pulse-sidebar-rail";
 // The phone tab bar has ~54px a tab: two names go short there (the sidebar and
@@ -446,7 +446,9 @@ function AppShellInner() {
       && (!i.schedulerOnly || !!schedAccess?.allowed)
       && (!i.uploadsOnly || !!uploadsAccess?.allowed)
       // Team tracker: a Manager, Asst. Manager or Team Lead (by position), or an admin
-      && (!i.leadsOnly || isAdmin || homeRoleOf(myEd?.designation, false) !== "editor");
+      && (!i.leadsOnly || isAdmin || homeRoleOf(myEd?.designation, false) !== "editor")
+      // VSL: the Super Admin, or a Manager by position
+      && (!i.vslOnly || !!user?.isSuperAdmin || positionKey(myEd?.designation) === "manager");
     if (i.area) return today && SECTIONS[i.area].tabs.some(canSeeTab);
     // a saved Page access row decides the pages it covers
     const page = NAV_PAGE[i.href];

@@ -46,6 +46,7 @@ import { SettingsPage } from "@/pages/settings";
 import { GoalsPage } from "@/pages/goals";
 import { KnowledgePage } from "@/pages/knowledge";
 import { StrategyPage } from "@/pages/strategy";
+import { VslPage } from "@/pages/vsl";
 import { PodsPage } from "@/pages/pods";
 import { ReportPage } from "@/pages/report";
 import { WidgetsPage } from "@/pages/widgets";
@@ -161,6 +162,7 @@ function AppRoutes() {
             <Route path="/goals-board" element={<GoalsPage />} />
             <Route path="/knowledge" element={<KnowledgePage />} />
             <Route path="/strategy" element={<StrategyPage />} />
+            <Route path="/vsl" element={<VslPage />} />
             <Route path="/pods" element={<PodsPage />} />
             <Route path="/report" element={<ReportPage />} />
             <Route path="/widgets" element={<WidgetsPage />} />
